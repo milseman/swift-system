@@ -1458,7 +1458,7 @@ We considered making `OpenOptions` unavailable on Darwin, where it has no member
 
 We also considered declaring `LocalOption` everywhere, empty where its level doesn't exist. It appears in no operation's signature, and `OptionLevel.local` needs `#if` anyway, so an empty type would buy no portable code. It exists only on Darwin and FreeBSD.
 
-We considered keeping `MessageFlags.noSignal` on Windows, which raises no signal, with the value 0. But a zero member of an option set is contained in every value, so `noSignal` is unavailable on Windows.
+We considered keeping `MessageFlags.noSignal` on Windows so that portable code could pass it unchanged. Windows has no `MSG_NOSIGNAL`, so its value there would be 0. An option set member of 0 is contained in every set, so `[.noSignal]` would equal `[]`. We instead make `noSignal` unavailable on Windows.
 
 ### `routing` on Linux
 
