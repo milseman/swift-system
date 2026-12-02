@@ -8,8 +8,6 @@
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md)
 
-> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal.
-
 > TODO (header): co-authors, if any.
 
 #### Revision history
@@ -288,7 +286,7 @@ Entries with an unsafe type in their signature are written `@unsafe`. `withUnsaf
 
 `addrinfo`/`ADDRINFOW` stay internal: resolution copies its results out.
 
-The scalar aliases (`SocketLength`, `AddressFamily`) follow released `CInterop`'s descriptive names, such as `DeviceID` for `dev_t`; the struct aliases follow `CInterop.Stat` and the January draft's `SockAddr`.
+The scalar aliases (`SocketLength`, `AddressFamily`) follow released `CInterop`'s descriptive names, such as `DeviceID` for `dev_t`; the struct aliases, such as `SockAddr`, follow `CInterop.Stat`.
 
 ### `SocketAddress`
 
@@ -351,7 +349,7 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
 }
 ```
 
-Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
+Notes:
 
 - **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. Larger on OpenBSD.
 - **Lengths:** a length above `capacity` traps (no kernel returns one for a supported family; the largest is a Linux `AF_UNIX` name at 111 bytes). On Windows and 32-bit Android, where `socklen_t` is signed, a negative length traps.
@@ -528,7 +526,7 @@ extension SocketAddress {
 }
 ```
 
-Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
+Notes:
 
 - **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
 - **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix, so `IPv4.Address` serves directly as a socket option value (`IP_MULTICAST_IF` takes an `in_addr`). `IPv6` and `IPv6.Address` don't: `in6_addr` is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions. Windows `IN_ADDR` is a union too, so on Windows `IPv4` doesn't declare it either.
@@ -606,7 +604,7 @@ extension SocketAddress {
 }
 ```
 
-Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
+Notes:
 
 - **`maxPathLength`:** every address System builds is NUL-terminated inside `sun_path`. OpenBSD rejects a full 104-byte path, and FreeBSD rejects one when the length counts the NUL, as System's lengths do. swift-nio's limit is 103 on every platform. Reading accepts longer, unterminated kernel-returned paths.
 - **Unnamed:** binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD (Windows doesn't autobind; see **Windows**).
@@ -820,7 +818,7 @@ extension SocketAddress {
 }
 ```
 
-Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
+Notes:
 
 - **Results are an owning array.** System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW`) before returning, on success and failure alike. No C memory escapes.
 - **Strings:** Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` containing a NUL throws `.unknownName` before any lookup.
@@ -828,7 +826,7 @@ Notes (System's behavior, plus platform facts for reviewers; doc comments note o
 - **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only. glibc, musl, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes `ResolutionFlags(rawValue: 0x1000_0000)`, the value of `AI_UNUSABLE`, which is a known constant not included. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
 - **Blocking:** both calls block, possibly for seconds, and can't be cancelled. They're thread-safe. They take no `retryOnInterrupt`, because they don't fail with `EINTR`. Run them off latency-sensitive threads (swift-nio offloads to a dispatch queue).
 
-`ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family; it's the January draft's name.
+`ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family.
 
 ### `AddressResolutionError`
 
@@ -912,9 +910,9 @@ public struct AddressResolutionError: RawRepresentable, Error, Sendable, Hashabl
 
 On Windows, these lookup codes are added to `Win32.SocketError`, so `catch AddressResolutionError.unknownName` compiles and matches on every platform (`addressFamilyNotSupported` and `socketTypeNotSupported` already exist there):
 
-Declared in [SYS-0019](0019-socket-descriptor.md) v2 on `Win32.SocketError`: `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
+Declared in [SYS-0019](0019-socket-descriptor.md) on `Win32.SocketError`: `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
 
-Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
+Notes:
 
 - **Separate types:** `AddressResolutionError` is its own type, separate from `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 - **Equality, hashing and coding** use `rawValue` and `systemError`, and are written explicitly: the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
@@ -980,13 +978,13 @@ Some resolution flags exist only on some platforms (see **Platform availability*
 
 ## Future directions
 
-- **String literals for IP addresses:** the January draft's design, `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. One constraint: an IPv6 literal accepts only a numeric zone, so a literal never looks up an interface. Adding the conformance later is compatible.
+- **String literals for IP addresses:** `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. One constraint: an IPv6 literal accepts only a numeric zone, so a literal never looks up an interface. Adding the conformance later is compatible.
 - **Linux abstract Unix names:** `SocketAddress` already holds them losslessly; a later addition such as `SocketAddress(unixAbstractName:)` or `isUnixAbstract` is purely additive.
 - **Network interfaces and host name:** enumeration (`getifaddrs`, `GetAdaptersAddresses`), interface flags, link-layer addresses and `gethostname`. Windows models enumeration differently (adapters with address lists), Android gates `getifaddrs` at API 24, and `gethostname` has three Windows mappings with different results.
 - **`Codable`** on the address types: adding it later is compatible (`Stat` isn't `Codable` either).
 - **Skipping the host or service in `reverseLookup`** (saves an `/etc/services` lookup): additive later.
 - **vsock and Hyper-V addresses:** not planned for now.
-- **Ownership:** Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
+- **Ownership:** Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
 ## Alternatives considered
 
@@ -998,13 +996,13 @@ Address design:
 - **Typealiasing the views to the C structs:** lost because it needs retroactive conformances on imported types, and `IPv4()` would zero-initialize with the wrong family.
 - **Views only, with no Swift-named members on the C structs:** lost because adopters that keep C structs (swift-nio, Foundation) want the same vocabulary on them.
 - **A separate `SocketAddress.Family` type over `sa_family_t`:** lost because it duplicates `Domain`'s values, needs conversions at every resolve-then-open, and has a per-platform width.
-- **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. Kept: the January draft's name.
+- **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. Kept, as the plain name for the concept.
 - **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and Foundation has a `Host` class; `IPv4Address` clashes with Network.framework.
-- **`IPv6` equality on address and port only:** lost because the scope ID matters for link-local routing (the January draft's choice, kept).
-- **`Unix` storing a `String` (January draft):** replaced by `FilePath`, following released System.
-- **`Unix.maxPathLength` of 104 or 108 (January draft):** lost because OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
+- **`IPv6` equality on address and port only:** lost because the scope ID matters for link-local routing.
+- **`Unix` storing a `String`:** replaced by `FilePath`, following released System.
+- **`Unix.maxPathLength` of 104 or 108:** lost because OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
 - **Adding Linux abstract names to `Unix` now:** lost because `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.
-- **`withUnsafePointer` only (January draft):** gains a mutable twin for in-place edits and `init(unsafeUninitializedCapacity:)` for filling from a C call.
+- **`withUnsafePointer` only:** lost; a mutable twin allows in-place edits, and `init(unsafeUninitializedCapacity:)` fills from a C call.
 - **Zeroing the address in `withUnsafeMutablePointer`:** lost; it broke in-place edits. Filling from a C call uses `init(unsafeUninitializedCapacity:)`, which zeroes first.
 - **`Codable` address types:** left out, as `Stat` isn't; adding it later is compatible.
 
@@ -1014,8 +1012,8 @@ Text forms:
 - **Accepting `inet_aton` forms (`127.1`, hex, octal):** lost because it's a known hazard and not what `inet_pton` accepts.
 - **Accepting leading zeros (`010.1.1.1`):** lost; Darwin, OpenBSD and Android accept it while glibc, musl and FreeBSD reject it, so System rejects it and every accepted string means the same address everywhere.
 - **Printing interface names for zones in `description`:** lost because `description` would do I/O and differ by host.
-- **The January draft's `addressString`:** becomes `address.description`, printed by System per RFC 5952.
-- **`ExpressibleByStringLiteral` now (January draft):** deferred to **Future directions**.
+- **An `addressString` property:** lost to `address.description`, printed by System per RFC 5952.
+- **`ExpressibleByStringLiteral` now:** deferred to **Future directions**.
 
 Interfaces:
 
@@ -1026,36 +1024,31 @@ Interfaces:
 Resolution:
 
 - **A noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`:** lost because of complexity with no measured need, and the C lifetime returns (`ADDRINFOW` also differs on Windows).
-- **Returning `(addresses, canonicalName)`:** lost; the January draft's `canonicalName` on the first result (POSIX) stands.
-- **Optional `hostname`/`service` in `ReverseLookupResult` (January draft):** non-optional, because `getnameinfo` always fills both.
+- **Returning `(addresses, canonicalName)`:** lost; `canonicalName` on the first result, where POSIX puts it, stands.
+- **Optional `hostname`/`service` in `ReverseLookupResult`:** non-optional, because `getnameinfo` always fills both.
 - **`NI_NUMERICSCOPE`:** left out; glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
 - **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** lost; the raw `resolve` keeps each platform's C behavior.
 - **Passing a hostname with an embedded NUL to `getaddrinfo`:** lost; C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
 - **ANSI `getaddrinfo` on Windows:** lost to `GetAddrInfoW`; the ANSI form uses the active code page, so non-ASCII names depend on the system locale.
-- **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. Lost to the January draft's `ReverseResolutionFlags`, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
+- **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. Lost to `ReverseResolutionFlags`, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
 - **`reverseResolve` and `ReverseResolutionResult`:** renaming the call to match the flags. Lost; it changes more names for the same consistency.
-- **`ResolutionFlags.ipv4Mapped`,** matching `IPv6.Address.ipv4Mapped`: lost to the January draft's `v4Mapped`.
-- **No public initializers on the result types (January draft):** lost; tests and mock resolvers need to build results.
+- **`ResolutionFlags.ipv4Mapped`,** matching `IPv6.Address.ipv4Mapped`: lost to `v4Mapped`, after `AI_V4MAPPED`.
+- **No public initializers on the result types:** lost; tests and mock resolvers need to build results.
 
 Errors:
 
-- **The January draft's struct with `code`/`message`:** replaced by a per-platform typealias following `SocketError` and `Errno`'s `rawValue` shape.
+- **A struct with `code` and `message`:** lost to a per-platform typealias following `SocketError` and `Errno`'s `rawValue` shape.
 - **One struct on all platforms:** lost because on Windows it would duplicate `Win32.SocketError` for values that are Winsock codes.
 - **Throwing `Errno` for `EAI_SYSTEM`:** lost because typed throws needs one type, and converting would mix error domains.
 - **An enum with an associated `Errno`:** lost because it isn't `RawRepresentable` and can't hold unknown codes without a catch-all case.
 - **C-like member names (`noName`, `noData`, `badFlags`):** lost; two names already match `Errno` on Windows, and `noData` would collide with `Errno.noData`.
 - **A `badHints` member:** not POSIX, and no adopter uses it; `EAI_BADHINTS` is reachable through `rawValue`.
-- **Declaring the Windows lookup-code members in this pitch:** lost; [SYS-0019](0019-socket-descriptor.md) v2 carries every addition to [SYS-0019](0019-socket-descriptor.md)'s types.
 
 Names:
 
-- **`CInterop.SockLen` (January draft) and `CInterop.SAFamily`:** lost to `SocketLength` and `AddressFamily`, released `CInterop`'s descriptive style.
+- **`CInterop.SockLen` and `CInterop.SAFamily`:** lost to `SocketLength` and `AddressFamily`, released `CInterop`'s descriptive style.
 - **A `get` prefix (`NetworkInterface.getName()`):** lost; released System has none.
 - **A top-level Windows error type (`Win32SocketError`):** lost to the nested `Win32.SocketError`.
-
-## Open questions
-
-None.
 
 ## Appendix
 
@@ -1149,8 +1142,3 @@ Platform facts the types rest on:
 | `sin6_flowinfo` byte order | network | network | network | network | network | network | network |
 | `IF_NAMESIZE` | 16 | 16 | 16 | 16 | 16 | 16 | 256 (`NDIS_IF_MAX_STRING_SIZE`) |
 | `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN` | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | **22 / 65** |
-
-### Known constants not included
-
-- Resolution flags: `AI_V4MAPPED_CFG`, `AI_DEFAULT` (Darwin, Android, FreeBSD); `AI_UNUSABLE` (Darwin); `AI_IDN`, `AI_CANONIDN`, `NI_IDN` (glibc); `AI_EXT`, `AI_FQDN` (OpenBSD); `NI_WITHSCOPEID` (Darwin, Android); `NI_NUMERICSCOPE` (POSIX; see **Alternatives considered**); Windows `AI_FQDN`, `AI_FILESERVER`, `AI_RETURN_PREFERRED_NAMES`, `AI_SECURE`, `AI_NON_AUTHORITATIVE`, `AI_DISABLE_IDN_ENCODING`, `AI_BYPASS_DNS_CACHE`, `AI_EXTENDED`, `AI_RESOLUTION_HANDLE` and the other Windows `AI_*` flags.
-- Resolution errors (reachable through `rawValue`): `EAI_ADDRFAMILY` (returned by glibc), `EAI_BADHINTS`, `EAI_PROTOCOL`, and glibc's `EAI_INPROGRESS` through `EAI_IDN_ENCODE`.

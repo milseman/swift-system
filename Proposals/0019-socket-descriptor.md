@@ -8,8 +8,6 @@
 * Review: ([pitch, v1](https://forums.swift.org/t/pitch-socketdescriptor/90148))
 * Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) ([apple/swift-system#392](https://github.com/apple/swift-system/pull/392))
 
-> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal and SYS-0020 to SYS-0023; see **The sockets series** below.
-
 #### Revision history
 
 * **v1** Initial version
@@ -20,7 +18,7 @@
   * Adds the members later pitches need: `MessageFlags.waitForOne`, the message option names (`IPOption.receiveDestinationAddress`, `.receiveInterface`, `.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification`), and the seven Windows lookup error names.
   * Removes `ProtocolID.mptcp` on Android: no Android GKI kernel enables MPTCP.
   * Makes `MessageFlags.endOfRecord` Unix-only, `MessageFlags.noSignal` a member with no effect on Windows, and `MessageFlags.doNotRoute` available on Windows.
-  * Makes `OpenOptions.closeOnExec` available on Windows, mapped to `WSA_FLAG_NO_HANDLE_INHERIT`.
+  * Makes `OpenOptions.closeOnExec` available on Windows, mapped to `WSA_FLAG_NO_HANDLE_INHERIT`; on Windows, `open` always creates non-inheritable sockets.
   * Notes minimum versions and kernel modules: `vsock` and `noSignal` need macOS 11 on Darwin; `keyManagement` needs a kernel module on FreeBSD and Linux; `receivedDescriptorsCloseOnFork` and `closeOnFork` need FreeBSD 15.0 or OpenBSD 7.8.
   * Records that there is no `invalid` socket constant.
   * Declares `fileDescriptor`, `init(_:)` and `init(unchecked:)` unavailable on Windows, with a message.
@@ -38,8 +36,6 @@ This is the first of five proposals that add sockets to System:
 | 5 | [SYS-0023](0023-socket-options.md): Socket Options | Option get and set per level, plus typed accessors for timeouts, linger, credentials and multicast | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
 
 [SYS-0021](0021-socket-operations.md) and [SYS-0023](0023-socket-options.md) are reviewed in parallel.
-
-The full API spec, [sockets-spec.md](sockets-spec.md), is the source of truth for all five; each proposal is a slice of it.
 
 ## Introduction
 
@@ -207,7 +203,7 @@ extension NIOBSDSocket.Option {
 
 ### Windows
 
-The first version of this pitch left Windows out. [Forum feedback](https://forums.swift.org/t/pitch-socketdescriptor/90148) asked for Windows in the first pitch, because mapping Winsock's types was a major source of friction for swift-nio on Windows. Today, even NIO's shutdown constants have separate Unix and Windows paths.
+Mapping Winsock's types is a major source of friction for swift-nio on Windows. Even NIO's shutdown constants have separate Unix and Windows paths.
 
 [swift-nio defines the shutdown constants](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L456-L512) once per C library, with stubs that trap on Windows (excerpt; `@usableFromInline` and `UIO_MAXIOV` lines omitted):
 
@@ -327,8 +323,6 @@ See the **Appendix** for a table of Swift API to C mappings.
 - Every constant and option-name type is a `@frozen` struct with a `CInt` raw value on every platform, Windows included, nested in `SocketDescriptor`.
 
 ### `SocketDescriptor`
-
-> TODO (prose): the doc comment says that a `SocketDescriptor` is an unmanaged reference to a socket, which whoever owns it must close.
 
 ```swift
 /// A socket descriptor.
@@ -690,8 +684,10 @@ extension SocketDescriptor {
     #endif
 
     #if !SYSTEM_PACKAGE_DARWIN
-    /// Indicates that executing a program closes the socket. On Windows,
-    /// child processes don't inherit the socket.
+    /// Indicates that executing a program closes the socket.
+    ///
+    /// On Windows, child processes never inherit a socket that `open`
+    /// creates, so this option has no further effect there.
     ///
     /// The corresponding C constant is `SOCK_CLOEXEC` (Windows:
     /// `WSA_FLAG_NO_HANDLE_INHERIT`).
@@ -709,9 +705,9 @@ extension SocketDescriptor {
 }
 ```
 
-The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows. Darwin's empty set is checked through macOS 26 only: macOS 27 added `dup3` and `pipe2`, and whether its SDK also has `SOCK_CLOEXEC`, `SOCK_NONBLOCK`, `SOCK_CLOFORK` and `MSG_CMSG_CLOEXEC` is unverified. If it does, Darwin gets those members from macOS 27, as `PipeOptions` did.
+The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows. If a later Darwin SDK adds `SOCK_CLOEXEC` and the related flags, Darwin gets those members then, as `PipeOptions` did.
 
-> Note: `closeOnExec` on Windows is for review by Windows experts. Also for them: should `open` with no `options:` be non-inheritable on Windows, as released `FileDescriptor.pipe()` is and as Rust's std always does? Until then, `[]` means inheritable.
+On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, as Go, Rust's standard library, CPython (since 3.4), .NET, APR and libuv do. `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
 
 ### `OptionLevel`
 
@@ -1376,7 +1372,7 @@ extension Win32.SocketError {
 #endif
 ```
 
-- Other Windows-only codes are reachable through `rawValue` (listed in the Appendix, **Known constants not included**).
+- Other Windows-only codes are reachable through `rawValue`.
 - Conversions between `Win32.SocketError` and `Win32Error` are bit-pattern conversions, because a value-preserving conversion between `CInt` and `DWORD` would trap at or above `0x80000000`.
 
 ### Descriptions
@@ -1406,7 +1402,7 @@ Windows ships in this proposal alongside Unix. Winsock follows BSD sockets close
 
 - Members unavailable on Windows are listed in the Appendix, **Platform availability**.
 - `MessageFlags.noSignal` exists on Windows with value 0 and no effect, so the same code compiles everywhere.
-- `OpenOptions.closeOnExec` maps to `WSA_FLAG_NO_HANDLE_INHERIT`, which `WSASocketW` takes to stop child processes inheriting the socket, as released `FileDescriptor.OpenOptions.closeOnExec` maps to `O_NOINHERIT`. For review by Windows experts.
+- `open` always creates sockets that child processes don't inherit (`WSA_FLAG_NO_HANDLE_INHERIT`). `OpenOptions.closeOnExec` maps to that flag, as released `FileDescriptor.OpenOptions.closeOnExec` maps to `O_NOINHERIT`, and so has no further effect.
 - `ShutdownKind` maps to `SD_RECEIVE`, `SD_SEND`, `SD_BOTH`.
 
 ### Option names
@@ -1450,6 +1446,9 @@ Here's what comes next, in this series and beyond:
 - Socket operations, including non-blocking mode ([SYS-0021](0021-socket-operations.md)).
 - Socket options: raw get and set per level, and typed option accessors ([SYS-0023](0023-socket-options.md)).
 - Messages: `sendmsg`, `recvmsg`, ancillary data, batch send and receive ([SYS-0022](0022-socket-messages.md)).
+- `isInheritable()` and `setInheritable(_:)` on the Windows `SocketDescriptor`, as SYS-0011 drafts for `Win32.FileHandle`, for passing a socket to a child through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+- A wrapper for `WSADuplicateSocketW`, for sharing a socket with another process.
+- An opt-in for Windows sockets that are inheritable from the moment they're created, if a need appears.
 - Separate efforts: `IORing` socket requests, file control (`fcntl`), ownership.
 - Not planned for now: readiness polling, vsock and Hyper-V addresses, `TCP_INFO`-style typed structs, `sendfile`/`TransmitFile`, overlapped I/O (`AcceptEx`, `ConnectEx`), WASI.
 
@@ -1458,6 +1457,18 @@ Here's what comes next, in this series and beyond:
 Supporting WASI is future work. wasi-libc defines a subset of these constants, and what sockets can do on WASI depends on its version: WASI 0.2 and later can create IPv4 and IPv6 sockets, while preview 1 can only use sockets provided by the host.
 
 ## Alternatives considered
+
+### Names
+
+We'd especially like feedback on these names:
+
+- `OpenOptions`. Alternatives include `SocketFlags`, `CreationOptions` and `TypeFlags`. `OpenOptions` follows `FileDescriptor.OpenOptions`, `PipeOptions` and `DuplicateOptions`, named for the call that takes them.
+- `MessageFlags.receivedDescriptorsCloseOnExec` and `receivedDescriptorsCloseOnFork` (`MSG_CMSG_CLOEXEC` and `MSG_CMSG_CLOFORK`). Alternatives include `closeOnExecForReceivedDescriptors` and `controlMessageCloseOnExec`.
+- The Windows startup codes `networkSubsystemNotReady`, `versionNotSupported` and `notInitialized`.
+
+`datagram` and `raw` are connectionless, so the name `ConnectionType` fits only some of its members. C and POSIX call this argument the socket *type*, and the GNU C Library manual calls it the *communication style*. Alternatives include `Style`, `Semantics` and `Kind`; `SocketType` would repeat `Socket` inside `SocketDescriptor`. This proposal keeps `ConnectionType`, which reads well for the common stream and datagram cases.
+
+`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it follows the per-level pattern (`IPOption`, `TCPOption`) for the socket level.
 
 ### Extension on `FileDescriptor`
 
@@ -1495,25 +1506,15 @@ System is a strongly typed, error-throwing, but faithful representation of low-l
 
 Future work could include an additional higher-level owned type, owning wrappers, etc. For example, System today has the opt-in `FileDescriptor.closeAfter(_:)`, which predates non-copyable types. Furthermore, dependent-lifetime types in Swift (still under development) could provide an even better model for opt-in facilities in System and/or for those future I/O libraries to use.
 
-Since v1, Jonathan Flat [has agreed](https://forums.swift.org/t/pitch-socketdescriptor/90148/15) that `SocketDescriptor` should be copyable, with owned or linear types added later as wrappers. Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types.
+Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types.
 
-### Names
+### Types and members that exist only on some platforms
 
-Some alternative names for `OpenOptions` could be: `SocketFlags`, `CreationOptions`, `TypeFlags`, etc. `OpenOptions` follows `FileDescriptor.OpenOptions`, `PipeOptions` and `DuplicateOptions`, named for the call that takes them.
+A type that appears in a cross-platform signature exists on every platform. `OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` is unavailable on Linux. (`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
-`datagram` and `raw` are connectionless, so the name `ConnectionType` fits only some of its members. C and POSIX call this argument the socket *type*, and the GNU C Library manual calls it the *communication style*. Alternatives include `Style`, `Semantics` and `Kind`; `SocketType` would repeat `Socket` inside `SocketDescriptor`. This proposal keeps `ConnectionType`, the name used by earlier drafts of this API.
+A type that appears in no signature exists only where it applies. `LocalOption` and `MPTCPOption` are declared only where their level exists: the `local` and `mptcp` levels have no per-level calls, and `OptionLevel.local` and `.mptcp` need `#if` anyway, so an empty type would buy no portable code. Adding a platform later is additive; removing one isn't.
 
-`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it's the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name, and we keep it. The January draft's `SocketOption.dontRoute` becomes `doNotRoute`, matching the posted `MessageFlags.doNotRoute`. The January draft's `MessageFlags.none` is dropped in favor of `[]`, following released System.
-
-### `OpenOptions` unavailable on Darwin
-
-Since `OpenOptions` has no members on Darwin, it could be unavailable there instead. This proposal keeps the type available on every platform so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` is unavailable on Linux.
-
-(`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
-
-### Windows-only gaps left out of the declaration
-
-We could have left `fileDescriptor`, `init(_:)` and `init(unchecked:)` out of the declaration on Windows. Instead they're declared unavailable with a message, as released System marks its Windows gaps, so a call explains why rather than failing with "no member".
+A member with no effect on one platform stays when dropping it would force portable code into `#if`. On Windows, `OpenOptions.closeOnExec` has no further effect, because `open` already creates sockets that child processes don't inherit, and `MessageFlags.noSignal` has none, because Windows raises no signal. Both let the same call compile everywhere.
 
 ### `routing` on Linux
 
@@ -1521,79 +1522,29 @@ On Darwin and the BSDs, `PF_ROUTE` is the routing socket. On Linux, `PF_ROUTE` i
 
 ### An `invalid` socket constant
 
-We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix). `FileDescriptor` has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Jonathan Flat's Win32 handle proposal, [apple/swift-system#392](https://github.com/apple/swift-system/pull/392)) rejects `.invalid` because every operation on it would fail. Calls that return a socket throw instead.
+We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix). `FileDescriptor` has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) rejects `.invalid` for `Win32.FileHandle` because every operation on it would fail. Calls that return a socket throw instead.
 
 ### One option-name type for all levels
 
-A single option-name type, as the January draft's raw `getOption(_:_:)` takes a level and a bare `CInt`, would let a name be used with the wrong level. Option names are unique only within a level, so each name type implies its level.
-
-### `LocalOption` and `MPTCPOption` on every platform
-
-We considered declaring both types on every platform, empty where their level doesn't exist, as `OpenOptions` is. But neither appears in an operation's signature (the `local` and `mptcp` levels have no per-level calls), and `OptionLevel.local` and `.mptcp` need `#if` anyway, so an empty type buys no portable code. Adding a platform later is additive; removing one isn't.
-
-Declaring them everywhere but unavailable with a message, as released `StatFS` is on Windows, would still need `#if` plus `@available(*, unavailable)` off Apple platforms and Windows.
-
-### One member per platform spelling
-
-Where a platform spells an option differently but it means the same thing, one member maps to each platform's constant, as `ProtocolID.ipv4` and the January draft's `keepAliveIdle` do. The alternative is separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, and `IP_DONTFRAG` and `IP_DONTFRAGMENT`.
-
-### More option names
-
-`IP_TTL` and `IP_TOS` are left out: they aren't POSIX, and no surveyed package sets them (see **Known constants not included** in the Appendix).
-
-### Members a platform ignores
-
-OpenBSD and Windows document `MSG_DONTROUTE` and `SO_DONTROUTE`, respectively, as ignored, so `MessageFlags.doNotRoute` is unavailable on OpenBSD and `SocketOption.doNotRoute` on Windows, rather than silently doing nothing.
-
-### Members that need a kernel module
-
-`keyManagement` needs a kernel module on FreeBSD (`ipsec`) and Linux (`CONFIG_NET_KEY`), as does Linux `mptcp`. They stay, with a note, because the shipped kernel's stock modules provide them.
-
-### `ProtocolID.mptcp` on Android
-
-Android's headers define `IPPROTO_MPTCP`, but no Android GKI kernel enables MPTCP, and it can't be a vendor module, so `ProtocolID.mptcp` is unavailable on Android.
+A single option-name type, or a bare `CInt` beside the level, would let a name be used with the wrong level. Option names are unique only within a level, so each name type implies its level.
 
 ### Windows errors as `Errno`
 
 We considered having socket calls throw `Errno` on Windows too. That conversion would be lossy, because Windows `Errno` mostly holds C runtime values, not Winsock's. An explicit conversion could still be added later.
 
-### Naming every Winsock code
+### `open` inheritable by default on Windows
 
-`Win32.SocketError` names the codes that share a BSD name, plus the startup and lookup codes; other Windows-only codes stay unnamed and are reachable through `rawValue`. `WSAECANCELLED` has no BSD counterpart, so it doesn't take the name `canceled`.
+Inheritable is Winsock's own default. But an inherited socket outlives its owner: closing it can wait until the child exits, and its port stays bound while the child runs. Go, Rust's standard library, CPython, .NET and libuv all create Windows sockets non-inheritable. Changing the default after shipping would be a silent change with security effects.
 
-### Value-preserving conversions between `Win32.SocketError` and `Win32Error`
+### A Windows-only `inheritable` option
 
-Conversions between `Win32.SocketError` and `Win32Error` are bit-pattern conversions. `Win32Error.rawValue` is a `DWORD`, and a value-preserving conversion to `CInt` would trap at or above `0x80000000`, which includes [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)'s synthesized codes.
-
-### A top-level Windows error type
-
-We considered a top-level `Win32SocketError`, like the Win32 proposal's top-level `Win32Error`, and chose the nested `Win32.SocketError`.
-
-### `OpenOptions` empty on Windows
-
-`OpenOptions` could have no members on Windows. But Windows sockets are inheritable by default, and `WSA_FLAG_NO_HANDLE_INHERIT` gives `closeOnExec` its meaning there, as `O_NOINHERIT` does for `FileDescriptor.OpenOptions`.
-
-### `MessageFlags.noSignal` unavailable on Windows
-
-`MessageFlags.noSignal` could be unavailable on Windows. Windows raises no signal, so a member with no effect lets the same `send` call compile everywhere.
+Its polarity is the opposite of `closeOnExec`, `[.closeOnExec, .inheritable]` would need a meaning, and portable code would need `#if`. A child that should get a socket gets it when it's spawned: through a handle list, which requires making the handle inheritable just before the spawn, or through `WSADuplicateSocket`, which Microsoft documents for sharing sockets between processes.
 
 ### Who starts Winsock
 
-Winsock must be started with `WSAStartup` before any other Winsock call. We propose that System start it itself, lazily, on the first call that touches Winsock, once per process, and never clean it up. This follows Rust's standard library (`library/std/src/sys/pal/windows/winsock.rs`: `call_once_force`; cleanup is a no-op, because "exiting the process will cause the OS to clean everything for us, which is faster"), Go (`src/internal/poll/fd_windows.go`: `InitWSA = sync.OnceFunc`, "to avoid loading ws2_32.dll when net is not used"), Chromium (`net/base/winsock_init.cc`, which never cleans up, because "Worker pool threads that use the Windows Sockets API may still be running at shutdown") and swift-corelibs-foundation (`CFSocket.c`: lazy, once).
+Winsock must be started with `WSAStartup` before any other Winsock call. We propose that System start it itself, lazily, on the first call that touches Winsock, once per process, and never clean it up, as Rust's standard library, Go and Chromium do.
 
-swift-nio instead starts Winsock at load time, from a C runtime initializer (`Sources/CNIOWindows/WSAStartup.c`, `.CRT$XCU`). But Microsoft's `WSAStartup` page says it "should not be called from the DllMain function in a application DLL. This can potentially cause deadlocks", and a DLL's C runtime initializers run inside `DllMain`.
-
-Leaving it to the caller, as in C, means every adopter must remember, and forgetting gives `WSANOTINITIALISED`. Calling `WSACleanup`, for example at exit, buys nothing: process exit cleans up, and threads may still be using sockets at shutdown (Chromium's reason). An explicit opt-in call, for example to surface a startup failure early, could be added later.
-
-### Each later pitch adding its own members to these types
-
-Each later proposal could add its own members to these types. Instead v2 carries every addition, so each constant type is reviewed complete in one place.
-
-## Open questions
-
-1. The name `OpenOptions` (**Names**). Posted in v1; still open for the forum.
-2. Names for `MSG_CMSG_CLOEXEC` and `MSG_CMSG_CLOFORK`. Candidates: `receivedDescriptorsCloseOnExec` (this proposal), `closeOnExecForReceivedDescriptors`, `controlMessageCloseOnExec`. Posted in v1; still open for the forum.
-3. Names for the Windows startup codes: `networkSubsystemNotReady`, `versionNotSupported`, `notInitialized`.
+Starting it at load time, from a C runtime initializer, risks deadlock: Microsoft's documentation warns against calling `WSAStartup` from `DllMain`, and a DLL's C runtime initializers run inside `DllMain`. Leaving it to the caller, as in C, means every adopter must remember, and forgetting gives `WSANOTINITIALISED`. Calling `WSACleanup` at exit buys nothing: process exit cleans up, and threads may still be using sockets at shutdown. An explicit opt-in call, for example to surface a startup failure early, could be added later.
 
 ## Appendix
 
@@ -1646,7 +1597,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 | `MessageFlags.waitForOne` | no | yes | yes | yes | yes | no | |
 | `OpenOptions.nonBlocking` | no | yes | yes | yes | yes | no | |
-| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later); for review by Windows experts |
+| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later), which `open` always passes |
 | `OpenOptions.closeOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 
 #### Constants available everywhere, with platform notes
@@ -1691,35 +1642,6 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
 | `LocalOption.peerCredentials` | yes | no | no | yes | no | no | struct layout differs between Darwin and FreeBSD |
 | `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |
-
-#### Option platform notes
-
-Reference for reviewers and the implementation ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed)). Doc comments describe System's interface, not these platform behaviors; of these, only `reuseAddress`'s takeover on Windows is a footgun worth a note.
-
-- `reuseAddress`: semantics differ on every family.
-  - Darwin, FreeBSD, OpenBSD: allows binding a specific address on a port a wildcard socket holds (and the reverse), and rebinding while connected sockets, including `TIME_WAIT`, hold the port. Two sockets on the same unicast address and port still conflict unless the existing one set `reusePort`. For a multicast address it counts as `reusePort`.
-  - Linux TCP: allows rebinding over `TIME_WAIT`, never a second listener.
-  - Linux UDP: if both sockets set it, they may bind the same address and port.
-  - Windows: a second socket that sets it may bind a port already in use unless the holder set `exclusiveAddressUse`. Since Windows Server 2003, a bind from a different user account succeeds only if the first socket also set it; from the same account it succeeds whether or not the first socket set it. After a forced bind, which socket receives traffic is indeterminate, except for multicast.
-- `reusePort`: BSDs and Darwin allow full duplicate binding if every socket sets it, with no load balancing (FreeBSD balances only with `SO_REUSEPORT_LB`). Linux requires the same user ID on every socket and load-balances.
-- `linger`: `l_linger` counts ticks on Darwin. Windows fields are `u_short`.
-- `sendBufferSize`, `receiveBufferSize`: Linux doubles the value.
-- `sendTimeout`, `receiveTimeout`: Unix `struct timeval`; Windows `DWORD` milliseconds.
-- `error`: get only; reading it clears the error.
-- `debug`: Linux needs `CAP_NET_ADMIN` to set it.
-- `keepAliveIdle`: seconds on every platform.
-- `multicastTimeToLive`, `IPOption.multicastLoop`: one byte on OpenBSD.
-- `addMembership`, `dropMembership`: Darwin takes `ip_mreq` only; Linux, FreeBSD and OpenBSD also take `ip_mreqn`.
-- `v6Only`: OpenBSD rejects 0 and allows it only before bind; Windows defaults to on.
-- `IPv6Option.doNotFragment`: Windows documents its effect only under `IPV6_USER_MTU`.
-- `IPv6Option.receivePacketInfo`, `IPv6Option.doNotFragment`: Darwin defines them only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them; System supplies the values.
-- `mtuDiscover`: Linux `DONT` 0, `WANT` 1, `DO` 2, `PROBE` 3, `INTERFACE` 4, `OMIT` 5; Windows `NOT_SET` 0, `DO` 1, `DONT` 2, `PROBE` 3.
-
-### Known constants not included
-
-- Option names: `IP_TTL`, `IP_TOS`; `SO_LINGER_SEC` (Darwin; used internally by [SYS-0023](0023-socket-options.md)'s `linger` accessor); `LOCAL_PEERPID`, `LOCAL_PEERUUID`, `LOCAL_PEEREUUID`, `LOCAL_PEERTOKEN` (Darwin); `SO_REUSEPORT_LB` (FreeBSD); `UDP_SEND_MSG_SIZE`, `UDP_RECV_MAX_COALESCED_SIZE` (Windows); `MPTCP_TCPINFO`, `MPTCP_SUBFLOW_ADDRS`, `MPTCP_FULL_INFO`, `SO_TIMESTAMPNS`, `SO_PASSCRED`, `SO_PASSRIGHTS`, `SO_RIGHTS_NOTRUNC` (Linux); `SO_PASSRIGHTS`, `IP_ORIGDSTADDR`, `IP_FLOWID` (FreeBSD); `IP_RECVTTL` (Darwin); `IPV6_HOPLIMIT`; `IP_ORIGINAL_ARRIVAL_IF`, `SO_TIMESTAMP_ID`, `SO_REUSE_UNICASTPORT`, `SO_PORT_SCALABILITY`, `SO_CONDITIONAL_ACCEPT`, `SO_MAX_MSG_SIZE`, `SO_UPDATE_ACCEPT_CONTEXT` (Windows).
-- Message flags: `MSG_DONTWAIT`, `MSG_ERRQUEUE`, `MSG_ZEROCOPY`, `MSG_CONFIRM`, `MSG_MORE` (Linux; Windows also defines `MSG_ERRQUEUE`); `MSG_BCAST`, `MSG_MCAST`, `MSG_PARTIAL`, `MSG_PUSH_IMMEDIATE`, `MSG_INTERRUPT` (Windows).
-- Winsock codes: service lookup, provider and QOS codes, `WSAEDISCON` and `WSAECANCELLED`, reachable through `rawValue`.
 
 ### Other descriptor kinds
 

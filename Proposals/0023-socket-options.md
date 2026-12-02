@@ -8,8 +8,6 @@
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
 
-> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal.
-
 > TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
@@ -20,7 +18,7 @@
 
 This proposal is the fifth in the sockets series. It was split from socket operations ([SYS-0021](0021-socket-operations.md)), and is reviewed in parallel with it. It adds getting and setting socket options: `Bool` and integer forms per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
 
-The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption` and `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md)'s types, carried in its v2; this proposal adds the calls that read and write them.
+The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption` and `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md)'s types; this proposal adds the calls that read and write them.
 
 ## Motivation
 
@@ -337,7 +335,7 @@ extension SocketDescriptor {
 
 ### Typed accessors
 
-The typed accessors are get and set pairs, and methods, because properties can't have throwing setters. They're included only where the C value type is a trap and a package uses the option. Their names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: no surveyed package uses it directly, and the integer forms send seconds on every platform. `reuseAddress` has no accessor either: it uses the `Bool` form, and its doc comment notes the takeover risk on Windows and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
+The typed accessors are get and set pairs, and methods, because properties can't have throwing setters. They're included only where the C value type is a trap and a package uses the option. Their names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: no package we checked uses it directly, and the integer forms send seconds on every platform. `reuseAddress` has no accessor either: it uses the `Bool` form, and its doc comment notes the takeover risk on Windows and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
 
 ```swift
 extension SocketDescriptor {
@@ -531,7 +529,7 @@ This feature can be freely adopted and un-adopted in source code without affecti
 ## Alternatives considered
 
 Option get and set:
-- **The generic `T` form** (the January draft's `getOption<T>`, or `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option (compile-tested).
+- **The generic `T` form** (including an `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option (compile-tested).
 - **`unsafeSocketOption(_:as:)` and per-level `unsafe` getters**: removed with the generic forms.
 - **A `T: BinaryInteger & BitwiseCopyable` overload beside the generic setter**: lost with the generic forms; it existed only to win overload resolution against them.
 - **A distinct label for a generic setter (`toBytesOf:`)**: lost; the bytes forms cover it.
@@ -539,9 +537,6 @@ Option get and set:
 - **Throwing instead of trapping** for non-integer options and values that don't fit: lost; both are programming errors, as in `CInt(x)`, and `SocketError` carries only what the system reports.
 - **A debug-only check for non-integer options**: lost; release builds would send an `int` where the kernel expects a struct, and Windows accepts an integer timeout, so code would work there and fail elsewhere.
 - **A safe generic getter under `as:`**: lost to the reserved `loading:`; it is ambiguous with the integer getter for `Int` and `UInt8` (compile-tested).
-- **The January draft's `setNoDelay(_:)` and `setReuseAddress(_:)`**: replaced by the `Bool` forms, which cover every flag option.
-- **The January draft's raw generic `getOption<T>(_ level:, _ option: CInt) -> T`**: becomes the bytes-based raw form plus the typed per-level calls.
-- **The January draft's `getSocketOption -> CInt`**: becomes the `Bool`, integer and bytes forms.
 - **One overloaded option call for all levels**: lost; some names exist at two levels (`.multicastLoop`).
 - **Passing `Int` options at Swift's width**: lost; an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
 - **Typed calls for the `local` and `mptcp` levels**: lost; their options are get-only structs.
@@ -569,14 +564,14 @@ Typed accessors:
 - **`setLinger(_ timeout:)`**: lost; lingering isn't a timeout.
 - **A typed accessor for `reuseAddress`**: lost; the value is a plain flag, and the trap is semantic, so the docs carry it.
 - **A `get` prefix on accessors (`getReceiveTimeout()`)**: lost; released System has no `get` prefix.
-- **A typed `keepAliveIdle` accessor**: lost for now; no surveyed package uses it directly, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
+- **A typed `keepAliveIdle` accessor**: lost for now; no package we checked uses it directly, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
 - **`PeerCredentials.processID` as `Int32?`**: lost; untyped beside `UserID` and `GroupID`.
 - **A non-optional `processID`**: lost; Linux reports 0 for a peer in another pid namespace.
 - **Throwing when Darwin's pid call fails**: lost; the user and group are still valid.
 - **Darwin `LOCAL_PEERPID` instead of `LOCAL_PEEREPID`**: lost; grpc-swift's transport reads the effective pid.
 
 Multicast:
-- **Deferring multicast, as the January draft did**: lost; swift-nio joins groups, and the IPv4 join differs on every platform.
+- **Deferring multicast**: lost; swift-nio joins groups, and the IPv4 join differs on every platform.
 - **IPv4 joins by index only**: lost; swift-nio joins by address, and `ip_mreq` by address is the one form every platform accepts.
 - **IPv4 joins by address only, as Rust's std does**: lost; an address doesn't name one interface when several share it, and IPv6 needs an index anyway.
 - **`ip_mreqn` with `IP_ADD_MEMBERSHIP` everywhere**: lost; Darwin reads it as `ip_mreq` and drops the index.
@@ -589,12 +584,7 @@ Multicast:
 Scope:
 - **Keeping options in the operations pitch**: lost; options are most of the declarations and most of the memory-safety questions, so they're reviewed on their own, in parallel with [SYS-0021](0021-socket-operations.md).
 
-Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
-
-## Open questions
-
-1. What does each multicast form do on each platform: what a `nil` interface selects, whether joins by index and by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter?
-2. Linger: are clamping, rounding up, and `.zero` as an abortive close right on every platform?
+Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
 ## Appendix
 
@@ -635,5 +625,3 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 | `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
 
 Some option-name rules affect these calls. On Linux, `sendLowWaterMark` is get-only and always 1. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value. Where Swift can't import an option's value, System supplies it.
-
-The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s doc comments carried platform details, which this proposal drops (doc comments describe System's interface). Some were also wrong: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.

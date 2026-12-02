@@ -8,8 +8,6 @@
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
 
-> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal.
-
 > TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
@@ -87,7 +85,7 @@ With `accept(nonBlocking:)`, the same code runs on every platform, cleanup inclu
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every surveyed adopter opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox each do it their own way.
+On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every adopter we checked opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox each do it their own way.
 
 > TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
 
@@ -168,7 +166,6 @@ return sent
 > - FlyingFox sets non-blocking mode with `fcntl(F_SETFL, O_NONBLOCK)` alone ([`Socket.swift:131-133`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket.swift#L131-L133), called from [`AsyncSocket.swift:120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/AsyncSocket.swift#L120)), replacing the other status flags rather than adding to them, and defines its own `O_NONBLOCK` on Windows ([`Socket+WinSock2.swift:41`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L41)) to reach `ioctlsocket(FIONBIO)` ([`:119-120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L119-L120)). `setNonBlocking(_:)` reads the flags first, and maps to `ioctlsocket` on Windows.
 > - swift-corelibs-foundation emulates `socketpair` on Windows over loopback ([`Process.swift:462-468`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Process.swift#L462-L468)); relevant to `pair` being Unix-only.
 > - swift-corelibs-foundation defines `ioctlsocket(FIONBIO)` as `ioctl` on POSIX to share one code path ([`CFSocket.c:206`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L206), [`:604-605`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L604-L605)).
-> - The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s TCP server, client and UDP examples, which are illustrative rather than from an adopter.
 
 ## Proposed solution
 
@@ -210,7 +207,7 @@ extension SocketDescriptor {
 }
 ```
 
-`open` has no `retryOnInterrupt`, because POSIX lists no `EINTR` for `socket()`. On Windows, `open` passes `WSA_FLAG_OVERLAPPED`, matching `socket()`'s default.
+`open` has no `retryOnInterrupt`, because POSIX lists no `EINTR` for `socket()`. On Windows, `open` passes `WSA_FLAG_OVERLAPPED`, matching `socket()`'s default, and `WSA_FLAG_NO_HANDLE_INHERIT`, so child processes don't inherit the socket (see **Windows**).
 
 ### Connections
 
@@ -350,7 +347,7 @@ extension SocketDescriptor {
 }
 ```
 
-Getters have no `get` prefix and return their value, as released System's `stat()` does; the January draft's `get`-prefixed spelling is in **Alternatives considered**. `accept(client:)` and `receive(into:sender:)` fill an `inout` address, so a server loop can reuse one; returning the address instead is also in **Alternatives considered**.
+Getters have no `get` prefix and return their value, as released System's `stat()` does; a `get`-prefixed spelling is in **Alternatives considered**. `accept(client:)` and `receive(into:sender:)` fill an `inout` address, so a server loop can reuse one; returning the address instead is also in **Alternatives considered**.
 
 ### C address pointer overloads
 
@@ -420,7 +417,7 @@ extension SocketDescriptor {
 
 Each operation that takes or returns an address has one overload taking a pointer and a length, with no overloads per concrete C struct. The pointer keeps the safe form's label, and the length is named after it; as with `FileDescriptor.read(into:)`, no label says `unsafe`. The local and peer address forms take `into:`, since their safe forms have no argument.
 
-Pointer-address forms exist for the span forms and for the plain and `options:` accepts. The unsafe-buffer `send(_:to:)`/`receive(into:sender:)` and the `nonBlocking:` accepts have none, since no surveyed adopter needs them.
+Pointer-address forms exist for the span forms and for the plain and `options:` accepts. The unsafe-buffer `send(_:to:)`/`receive(into:sender:)` and the `nonBlocking:` accepts have none, since no adopter we checked needs them.
 
 ### Non-blocking mode
 
@@ -558,7 +555,7 @@ Windows ships with the same API as Unix. What differs:
 
 - `SocketDescriptor` stores a `SOCKET` and has no `FileDescriptor` conversion ([SYS-0019](0019-socket-descriptor.md)).
 - Winsock must be started before any socket call (`WSAStartup`). System does it lazily, on the first call that touches Winsock, once per process, and never calls `WSACleanup` ([SYS-0019](0019-socket-descriptor.md)). A startup failure throws `Win32.SocketError` from that call.
-- Inheritance: sockets are inheritable by child processes by default. `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `options: [.closeOnExec]` passes it, as `FileDescriptor.OpenOptions.closeOnExec` is `O_NOINHERIT` on Windows. An accepted socket keeps the listener's inheritable or non-inheritable state (Microsoft documents only "same properties as socket s"; .NET's Windows tests and Rust std rely on it). For review by Windows experts.
+- Inheritance: sockets from `socket` and `WSASocketW` are inheritable by child processes by default. `open` always passes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later), which turns this off atomically. An accepted socket keeps the inheritability its listener was created with. Microsoft documents only that it has "the same properties as socket s"; .NET's Windows tests, Rust's standard library and APR rely on this, while CPython and socket2 clear inheritance again after `accept`. So `accept` on a listener from `open` gives a non-inheritable socket; on a listener System didn't create, the result depends on how that listener was created.
 - `close` is `closesocket`. On a non-blocking socket with a nonzero linger it can fail with `.wouldBlock` while the handle stays open; System doesn't retry (as `FileDescriptor.close()` never does), and the docs tell the caller to call `close()` again, or to clear the linger or switch to blocking first.
 - `pair` is unavailable. A loopback emulation (as swift-corelibs-foundation does) could come later.
 - Errors are `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)). A non-blocking `connect` throws `.wouldBlock`, not `.nowInProgress`.
@@ -597,13 +594,13 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - Messages: `sendmsg`/`recvmsg`, ancillary data, batches ([SYS-0022](0022-socket-messages.md)).
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
 - A Windows `pair` emulated over loopback.
-- An `InputSpan`-style send that tracks consumption (the January draft's future direction).
+- An `InputSpan`-style send that tracks consumption.
 - async/await integration.
 - `sendfile`/`TransmitFile`; overlapped I/O (`AcceptEx`, `ConnectEx`); a `WSAIoctl` wrapper.
 
 ## Alternatives considered
 
-- **`retryOnInterrupt` on `open`** (January draft): POSIX `socket()` lists no `EINTR`.
+- **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
 - **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform (second-`connect` table).
 - **`retryOnInterrupt` left off `bind`, with the rule restated as "operations POSIX lists with `EINTR`"**: lost; Linux (`mutex_lock_interruptible`) and FreeBSD (`V_PCATCH`) `AF_UNIX` binds can fail with `EINTR`, and released System's `stat` and `duplicate` take it though POSIX lists no `EINTR`.
 - **`accept(options:)` as `accept` plus `fcntl`/`ioctlsocket` where `accept4` is missing**: lost; not atomic, and silently mapping one onto the other hides that inheritance differs by platform. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
@@ -612,27 +609,23 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: shipped System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
 - **Non-throwing would-block variants returning `nil`** (swift-nio's shape): typed throws already make `.wouldBlock` allocation-free, and `FileDescriptor.read` throws.
 - **A helper that finishes a non-blocking `connect`**: it needs readiness polling, which is out of scope.
-- **`receive(filling:)` looping variant** (January draft): streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
-- **`MutableRawSpan` for receive** (January draft): `OutputRawSpan` models a partial write of the buffer.
+- **`receive(filling:)` looping variant**: streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
+- **`MutableRawSpan` for receive**: `OutputRawSpan` models a partial write of the buffer.
 - **A labeled tuple from `pair`** (as `pipe()`'s `readEnd`/`writeEnd`): the two ends are interchangeable.
-- **The January draft's `getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
+- **`getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
 - **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
 - **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
 - **`send` adding `MSG_NOSIGNAL` automatically**: lost; `send` passes the caller's flags unchanged, as `FileDescriptor.write` does.
 - **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
 - **A raw `ioctlsocket` wrapper**: lost; it has only three commands, and `FIONBIO` is already `setNonBlocking`.
-- **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: lost for now; no surveyed adopter needs them.
+- **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: lost for now; no adopter we checked needs them.
 - **A default for `nonBlocking:`**: would make `open(.ipv4, .stream)` ambiguous.
 - **Fused `nonBlocking:` forms that leave the new socket open when setting the mode fails**: lost; every caller would write its own cleanup (swift-nio closes it, `BaseSocket.swift:193-200`).
 - **`listen(backlog:)` trapping above `CInt.max`**: lost; every kernel caps the backlog at its own maximum anyway.
 - **Allowing zero free capacity in `receive(into:)`**: lost; a 0 return reads as end of stream, and a datagram would be discarded.
 - **Windows `open` without `WSA_FLAG_OVERLAPPED`**: lost; `SO_RCVTIMEO` and `SO_SNDTIMEO` then silently never take effect.
 
-Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
-
-## Open questions
-
-None.
+Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
 ## Appendix
 
@@ -640,7 +633,7 @@ None.
 
 | Swift | C (Unix) | C (Windows) |
 |---|---|---|
-| `open(_:_:protocol:options:)` | `socket` | `WSASocketW(..., WSA_FLAG_OVERLAPPED)` |
+| `open(_:_:protocol:options:)` | `socket` | `WSASocketW(..., WSA_FLAG_OVERLAPPED \| WSA_FLAG_NO_HANDLE_INHERIT)` |
 | `close()` | `close` | `closesocket` |
 | `shutdown(_:)` | `shutdown` | `shutdown` |
 | `pair(_:_:protocol:options:)` | `socketpair` | n/a |
@@ -677,4 +670,4 @@ Members not available everywhere:
 | `isNonBlocking()` | yes | yes | yes | yes | yes | no | Windows can't report the mode |
 | `readableByteCount()`, `isAtOutOfBandMark()` | no | no | no | no | no | yes | Windows `ioctlsocket` |
 
-`OpenOptions` has no members on Darwin ([SYS-0019](0019-socket-descriptor.md)), so `open(options:)` takes only `[]` there; on Windows its only member is `closeOnExec` (`WSA_FLAG_NO_HANDLE_INHERIT`). Entries that take spans carry the standard library's span availability.
+`OpenOptions` has no members on Darwin ([SYS-0019](0019-socket-descriptor.md)), so `open(options:)` takes only `[]` there; on Windows its only member is `closeOnExec`, which has no further effect, because `open` always creates non-inheritable sockets there. Entries that take spans carry the standard library's span availability.

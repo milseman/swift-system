@@ -111,8 +111,6 @@ Windows:
 }
 ```
 
-**Doc comment (Settled):** says that a `SocketDescriptor` is an unmanaged reference to a socket, which whoever owns it must close. (Text to come.)
-
 **Windows-unavailable members (Proposed):** declared with `@available(Windows, unavailable, message:)`, as released System marks its Windows gaps (`duplicate(as:options:)` is `@available(Windows, unavailable)`), so a call gets an explanation instead of "no member". Alternatives considered: leaving them out on Windows.
 
 **No `invalid` constant (Proposed):** neither platform has one (`INVALID_SOCKET` on Windows, `-1` on Unix). This follows `FileDescriptor` on main, which has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Jonathan Flat's Win32 handle proposal, in [apple/swift-system#392](https://github.com/apple/swift-system/pull/392), not yet on main), which rejects `.invalid` because it would name a handle on which every operation fails. Calls that return a socket throw instead of returning a sentinel. swift-nio checks `INVALID_SOCKET` internally and doesn't expose it.
@@ -196,7 +194,7 @@ The type has no members on Darwin: the newest published xnu (xnu-12377.121.6, a 
 
 **`closeOnExec` on Windows (Settled):** Windows sockets are inheritable by child processes by default, and `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `closeOnExec` is available on Windows with that flag as its value, as released System maps `FileDescriptor.OpenOptions.closeOnExec` to `O_NOINHERIT` on Windows. This changes one of pitch 1 v1's Windows availability fixes (v1 listed every `OpenOptions` member as unavailable on Windows).
 
-> **Note:** for review by Windows experts. Also for them (Proposed): should `open(_:_:)` with no `options:` be non-inheritable on Windows, as released `FileDescriptor.pipe()` is and as Rust's std always does? The spec keeps `[]` meaning inheritable until then.
+**Windows default (Settled):** On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, as Go, Rust's standard library, CPython (since 3.4), .NET, APR and libuv do. `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does. Open question for Windows experts: does anyone need a socket that is inheritable from the moment it's created, rather than made inheritable when it's handed to a child? An opt-in could be added later without breaking source.
 
 **Name (Settled):** `OpenOptions`, as posted in pitch 1, following released System (`FileDescriptor.OpenOptions`, `PipeOptions`). The posted pitch asks the forum about `SocketFlags` (first open question in the posted v1).
 
@@ -954,7 +952,7 @@ On `SocketDescriptor`. Every operation `throws(SocketError)`.
 // Creation and lifecycle (Settled)
 static func open(_ domain: Domain, _ type: ConnectionType, protocol: ProtocolID = .default,
                  options: OpenOptions = []) throws(SocketError) -> SocketDescriptor
-    // Unix: socket. Windows: WSASocketW(…, WSA_FLAG_OVERLAPPED), matching socket()'s default;
+    // Unix: socket. Windows: WSASocketW(…, WSA_FLAG_OVERLAPPED | WSA_FLAG_NO_HANDLE_INHERIT); OVERLAPPED matches socket()'s default;
     // without it, SO_RCVTIMEO/SO_SNDTIMEO silently never take effect.
 func close() throws(SocketError)            // Unix: close (never retried after EINTR). Windows: closesocket
 func shutdown(_ how: ShutdownKind) throws(SocketError)
@@ -997,7 +995,7 @@ func peerAddress() throws(SocketError) -> SocketAddress                         
   - Unavailable on Darwin and Windows whatever their SDKs add. Lost: it no longer matches `duplicate(as:options:)`.
   - `accept` followed by `fcntl` or `ioctlsocket`. Lost: not atomic, which is the point of `accept4`.
 
-  Windows facts: an accepted socket inherits the listener's non-blocking mode (documented) and keeps its no-inherit state (behavioral evidence only), so `accept` on a listener opened with `.closeOnExec` already gives a non-inheritable socket.
+  Windows facts: an accepted socket inherits the listener's non-blocking mode (documented) and keeps the no-inherit state its listener was created with (behavioral evidence: two independent tests, and .NET, Rust std and APR rely on it), so `accept` on a listener from `open` gives a non-inheritable socket.
 - **`retryOnInterrupt` on `bind` (Settled):** both forms take it. Linux `AF_UNIX` bind can fail with `EINTR` (`mutex_lock_interruptible` in `af_unix.c`), and so can FreeBSD's (`vn_start_write` with `V_PCATCH`, `uipc_usrreq.c:662`). A retry is safe: Linux removes the inode on that error path. Released System already takes `retryOnInterrupt` where POSIX lists no `EINTR` (`stat`, `duplicate`). Alternatives considered: no `retryOnInterrupt`, restating pitch 3's rule as "operations POSIX lists with `EINTR`". Lost: callers would have to loop on `.interrupted` themselves on two platforms.
 - **Address outputs (Settled):** `accept(client:)` and `receive(into:sender:)` fill an address the caller passes (`inout SocketAddress`).
   - A server loop reuses one address; `receive` already returns a count and already fills an `inout` buffer; the pointer overloads have the same shape.
@@ -1012,7 +1010,7 @@ func peerAddress() throws(SocketError) -> SocketAddress                         
   - All lengths are 32-bit `int`, so buffers are clamped to `Int32.max`.
   - `pair` is unavailable: Winsock has no `socketpair`. A loopback emulation (as Foundation does) could come later as layer 2. The result is unlabeled because the two ends are interchangeable (unlike `pipe()`'s `readEnd`/`writeEnd`).
   - `close` on a non-blocking socket with a nonzero linger can fail with `.wouldBlock` while the handle stays open (§13). System doesn't retry; the documentation tells the caller to call `close()` again, or to clear the linger or switch to blocking first.
-  - **Inheritance (Settled):** sockets from both `socket()` and `WSASocketW` are inheritable by default. `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `options: [.closeOnExec]` passes it, as `FileDescriptor.OpenOptions.closeOnExec` is `O_NOINHERIT` on Windows (§2). An accepted socket keeps the listener's inheritable or non-inheritable state: Microsoft documents only that it "has the same properties as socket s", and .NET's Windows tests (`CreateSocketTests.cs:128-213`) and Rust std rely on it, while CPython clears inheritance again after `accept`. For review by Windows experts.
+  - **Inheritance (Settled):** sockets from `socket` and `WSASocketW` are inheritable by child processes by default. `open` always passes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later), which turns this off atomically. An accepted socket keeps the inheritability its listener was created with. Microsoft documents only that it has "the same properties as socket s"; .NET's Windows tests (`CreateSocketTests.cs:128-218`, dotnet/runtime `4c3c15c`), Rust's standard library and APR rely on this, while CPython and socket2 clear inheritance again after `accept`. So `accept` on a listener from `open` gives a non-inheritable socket; on a listener System didn't create, the result depends on how that listener was created. Evidence: `claude/sockets-windows-inheritance-report.md` in the system-next project.
   - **`ioctlsocket` (Proposed):** two typed Windows-only methods, `readableByteCount()` (`FIONREAD`) and `isAtOutOfBandMark()` (`SIOCATMARK`), and no raw wrapper; `FIONBIO` stays behind §11's `setNonBlocking`. The C signature is `int ioctlsocket(SOCKET s, long cmd, u_long *argp)`, with commands `FIONBIO` (`u_long` in), `FIONREAD` (`u_long` out; for datagram sockets, all queued bytes) and `SIOCATMARK` (BOOL out). `FIOASYNC` is defined in the headers, but `ioctlsocket` doesn't support it. `SIOCATMARK` is its only socket-level command.
 
 ## 9. Option get/set [P5] (Settled; values that don't fit trap "for now")
