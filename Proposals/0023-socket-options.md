@@ -24,17 +24,157 @@
 
 ## Motivation
 
-> TODO (prose): before/after from real adopters; pin every link to a commit (recorded in the options survey). Candidates:
+> TODO (prose): getting and setting options means `setsockopt`/`getsockopt` with a `void *` and a length, so the caller has to know each option's C type and width per platform: `timeval` on Unix but `DWORD` milliseconds on Windows, `int` on most platforms but one byte on OpenBSD for multicast TTL and loop, ticks rather than seconds for `SO_LINGER` on Darwin, and a different credentials struct on each Unix. The examples below are real adopter code at pinned commits, each followed by the same code with this pitch.
 
-- Timeouts are `struct timeval` on Unix and `DWORD` milliseconds on Windows: BlueSocket `Socket.swift:3375-3386` (`#if` for `tv_usec`'s width); swift-corelibs-foundation `CFSocket.c:2342` passes a `timeval` on every platform including Windows, where Winsock would read `tv_sec` as milliseconds (inferred, not run); swift-nio `BSDSocketAPI.swift:123-135` works around the 32-bit glibc `_OLD`/`_NEW` values Swift can't import. Maps to `receiveTimeout()`/`setReceiveTimeout(_:)`.
-- 8-byte `Int` passed for `int` options: swift-nio `ChannelOption.swift:21-28` (`SocketOptionValue` is `Int` on glibc Linux and Android), wrong on big-endian. Maps to the `Bool` and integer forms, which send each option's C width.
-- Multicast TTL and loop are `u_char` (OpenBSD rejects anything but 1 byte), `int` on Linux, `DWORD` on Windows: swift-nio `SocketOptionProvider.swift:237-317`.
-- Linger: `SO_LINGER` counts ticks on Darwin, `u_short` fields on Windows: swift-nio `SocketOptionProvider.swift:201, 209`.
-- Pending error: swift-nio `BaseSocketChannel.swift:1146`, `SocketChannel.swift:944`; BlueSocket `Socket.swift:1838`; swift-corelibs-foundation `CFSocket.c:425, 664, 2458`. Maps to `pendingError()`.
-- Peer credentials, three structs on four platforms: grpc-swift-nio-transport `GRPCNIOTransportHTTP2Posix/Channel+UnixDomainSocketCredentials.swift:42-72` (`LOCAL_PEEREPID`, `LOCAL_PEERCRED`, `SO_PEERCRED`).
-- `SO_REUSEADDR` means takeover on Windows: FlyingFox `HTTPServer.swift:161-163` swaps to `SO_EXCLUSIVEADDRUSE` there (its `.exclusiveLocalAddressReuse` option).
-- `IPV6_V6ONLY`: swift-nio `BaseSocket.swift:203-218` sets 0 on every IPv6 socket; OpenBSD rejects 0.
-- `TCP_NODELAY` and `SO_REUSEADDR` set through a C `int` in nearly every server package (swift-nio `Bootstrap.swift:157, 862`; hummingbird `Server.swift:295`; vapor `HTTPServer.swift:524, 611`): plain `setTCPOption(.noDelay, to: true)`.
+### Timeouts
+
+> TODO (prose): BlueSocket converts milliseconds to a `timeval` by hand, with a `#if` for the width of `tv_usec`, and this code doesn't build on Windows, where the option takes a `DWORD` of milliseconds. `setReceiveTimeout(_:)` takes a `Duration?` and converts per platform; `nil` (C's zero) means no timeout. swift-nio works around the 32-bit glibc timeout values Swift can't import ([`BSDSocketAPI.swift:123-135`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L123-L135)), and swift-corelibs-foundation passes a `timeval` on every platform including Windows ([`CFSocket.c:2342`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L2342)).
+
+[BlueSocket's `setReadTimeout(value:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L3360-L3392):
+
+```swift
+public func setReadTimeout(value: UInt = 0) throws {
+
+    // Default timeout of zero (i.e. don't wait)...
+    var timer = timeval()
+
+    // But honor callers desires...
+    if value > 0 {
+
+        // First get seconds...
+        let secs = Int(Double(value / 1000))
+        timer.tv_sec = secs
+
+        // Now get the leftover millisecs...
+        let msecs = Int32(Double(value % 1000))
+
+        // Note: timeval expects microseconds, convert now...
+        let uSecs = msecs * 1000
+
+        // Now the leftover microseconds...
+        #if os(Linux)
+            timer.tv_usec = Int(uSecs)
+        #else
+            timer.tv_usec = Int32(uSecs)
+        #endif
+    }
+
+    let result = setsockopt(self.socketfd, SOL_SOCKET, SO_RCVTIMEO, &timer, socklen_t(MemoryLayout<timeval>.stride))
+
+    if result < 0 {
+
+        throw Error(code: Socket.SOCKET_ERR_SET_RECV_TIMEOUT_FAILED, reason: self.lastError())
+    }
+}
+```
+
+With this proposal:
+
+```swift
+public func setReadTimeout(value: UInt = 0) throws {
+    do {
+        try SocketDescriptor(rawValue: self.socketfd)
+            .setReceiveTimeout(value > 0 ? .milliseconds(Int64(value)) : nil)
+    } catch {
+        throw Error(code: Socket.SOCKET_ERR_SET_RECV_TIMEOUT_FAILED, reason: "\(error)")
+    }
+}
+```
+
+### Peer credentials
+
+> TODO (prose): grpc-swift-nio-transport reads the peer credentials of a Unix-domain socket with a different option and struct on each platform: `LOCAL_PEEREPID` plus `LOCAL_PEERCRED` (`xucred`) on Darwin, `SO_PEERCRED` (`ucred`) on Linux, and nothing elsewhere, plus checks for "no credentials", which each platform reports differently. `peerCredentials()` is one call on Darwin, Linux, FreeBSD and OpenBSD. Whether it returns an optional for "no credentials" is an open question; `try?` below reads the same either way.
+
+[grpc-swift-nio-transport's `unixDomainSocketPeerCredentials()`](https://github.com/grpc/grpc-swift-nio-transport/blob/ab9fd93b1352f0cb720573ac03acf3ba997df017/Sources/GRPCNIOTransportHTTP2Posix/Channel%2BUnixDomainSocketCredentials.swift#L30-L91):
+
+```swift
+  /// Reads kernel-validated peer credentials from this channel's underlying socket.
+  ///
+  /// Returns `nil` when UDS peer credentials aren't available.
+  internal func unixDomainSocketPeerCredentials() async -> UnixDomainSocketCredentials? {
+    // `SO_PEERCRED` and `LOCAL_PEERCRED` don't fail for other socket types: Linux reports a zero
+    // process ID with `(uid_t)-1`, and Darwin succeeds without writing anything.
+    guard case .unixDomainSocket? = self.localAddress else { return nil }
+    guard let provider = self as? any SocketOptionProvider else { return nil }
+
+    #if canImport(Darwin)
+    do {
+      // Darwin reports the peer's effective PID and its credentials through two separate options.
+      let peerProcessID: pid_t = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_LOCAL),
+        name: SocketOptionName(LOCAL_PEEREPID)
+      ).get()
+      let credentials: xucred = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_LOCAL),
+        name: SocketOptionName(LOCAL_PEERCRED)
+      ).get()
+
+      // `cr_groups` is only laid out as this version of `xucred` describes if the versions match,
+      // and only its first `cr_ngroups` entries are populated. The kernel puts the effective group
+      // first, so bail out rather than report an unset group. A zeroed `xucred` matches the version
+      // too, since `XUCRED_VERSION` is zero and NIO zeroes the buffer before the read, so
+      // `cr_ngroups` is what rejects it.
+      guard credentials.cr_version == UInt32(XUCRED_VERSION), credentials.cr_ngroups > 0 else {
+        return nil
+      }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: peerProcessID),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.cr_uid),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.cr_groups.0)
+      )
+    } catch {
+      return nil
+    }
+    #elseif canImport(Glibc) || canImport(Musl)
+    do {
+      let credentials: ucred = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_SOCKET),
+        name: SocketOptionName(SO_PEERCRED)
+      ).get()
+
+      // The kernel reports `(uid_t)-1` when it recorded no credentials. The process ID doesn't say
+      // the same thing: `pid_vnr` reports zero for a peer this process' PID namespace can't number,
+      // whose user and group are still valid.
+      guard credentials.uid != UInt32.max, credentials.gid != UInt32.max else { return nil }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: credentials.pid),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.uid),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.gid)
+      )
+    } catch {
+      return nil
+    }
+    #else
+    return nil
+    #endif
+  }
+```
+
+With this proposal, given the channel's socket:
+
+```swift
+guard let credentials = try? socket.peerCredentials() else { return nil }
+return UnixDomainSocketCredentials(
+    processID: credentials.processID.map { UnixDomainSocketCredentials.ProcessID(rawValue: $0) },
+    userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.userID.rawValue),
+    groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.groupID.rawValue)
+)
+```
+
+> TODO (prose): NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
+
+### More candidates
+
+> TODO (prose): pick from these if a section needs another example.
+> - Integer options passed as an 8-byte `Int` where C expects `int`: swift-nio's `SocketOptionValue` is `Int` on glibc Linux and Android ([`ChannelOption.swift:21-28`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/ChannelOption.swift#L21-L28)), which works only on little-endian machines. The `Bool` and integer forms send each option's C width.
+> - Multicast TTL and loop widths per platform: swift-nio [`SocketOptionProvider.swift:237-317`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L237-L317).
+> - `SO_LINGER` takes C's `linger` ([`SocketOptionProvider.swift:201`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L201), [`209`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L209)), which counts ticks on Darwin; `setLinger(_:)` takes a `Duration?`.
+> - Reading the pending error: swift-nio [`BaseSocketChannel.swift:1146`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocketChannel.swift#L1146), [`SocketChannel.swift:944`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketChannel.swift#L944); BlueSocket [`Socket.swift:1838`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L1838); swift-corelibs-foundation [`CFSocket.c:425`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L425), [`664`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L664), [`2458`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L2458). Becomes `pendingError()`.
+> - `SO_REUSEADDR` means takeover on Windows: FlyingFox swaps to `SO_EXCLUSIVEADDRUSE` there ([`HTTPServer.swift:161-163`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingFox/Sources/HTTPServer.swift#L161-L163)).
+> - `IPV6_V6ONLY`: swift-nio sets 0 on every IPv6 socket ([`BaseSocket.swift:203-218`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L203-L218)); OpenBSD rejects 0.
+> - `TCP_NODELAY` and `SO_REUSEADDR` through a C `int` in nearly every server package (swift-nio [`Bootstrap.swift:157`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L157), [`862`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L862); hummingbird [`Server.swift:295`](https://github.com/hummingbird-project/hummingbird/blob/f8cf4fece7a4cc797f14f82ab86131f427ed9213/Sources/HummingbirdCore/Server/Server.swift#L295)): plain `setTCPOption(.noDelay, to: true)`.
 
 ## Proposed solution
 
@@ -346,15 +486,12 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 > TODO (prose): what's shared, what diverges. Facts:
 
-- Boolean and integer options are documented as `DWORD` (or `DWORD` boolean), the same width as `int`; `optval` is `char *` in Winsock's C declaration.
-- Timeouts are `DWORD` milliseconds. They take effect only on sockets created with `WSA_FLAG_OVERLAPPED` (which `open` always passes). After a receive times out, the connection is in an indeterminate state and should be closed.
+- Timeouts are `DWORD` milliseconds; System converts. After a receive times out, the connection is in an indeterminate state and should be closed.
 - `linger` has `u_short` fields, so at most 65535 seconds.
-- `SO_ERROR` holds a Winsock code, so `pendingError()` returns the Winsock error type. Reading it clears the socket's pending error, which is separate from the thread's `WSAGetLastError` value; a later successful call doesn't clear it.
-- `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). Since Windows Server 2003, a bind from a different user account succeeds only if the first socket also set it; from the same account it succeeds whether or not the first socket set it. `SO_REUSEPORT` doesn't exist.
-- Multicast interface, TTL and loop take a `DWORD`; `IP_MULTICAST_IF` is either an IPv4 address in network order or an interface index.
+- `pendingError()` returns a `Win32.SocketError`.
+- `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). `SO_REUSEPORT` doesn't exist.
 - Keepalive idle and interval need Windows 10 1709 or later; keepalive count needs 1703 or later, at most 255.
 - No peer credentials.
-- Wrong lengths: fails only when the length is too small (`WSAEFAULT`); larger lengths are undocumented.
 
 ## Source compatibility
 

@@ -31,11 +31,11 @@ This is the first of five proposals that add sockets to System:
 
 | # | Proposal | Contents | Depends on |
 |---|---|---|---|
-| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`; `SocketError`; the constant types `Domain`, `ConnectionType`, `ProtocolID`, `MessageFlags`, `ShutdownKind`, `OpenOptions`; option levels and one option-name type per level; the Windows rules. v2 adds Windows and every addition later pitches make to these types | the Win32 proposals ([SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)) for Windows |
-| 2 | [SYS-0020](0020-socket-addresses-and-resolution.md): Socket Addresses and Name Resolution | `SocketAddress` and its IPv4, IPv6 and Unix views; host-address types; IP text parsing and printing; `getaddrinfo`/`getnameinfo`; interface index and name lookup | [SYS-0019](0019-socket-descriptor.md) |
-| 3 | [SYS-0021](0021-socket-operations.md): Socket Operations | `open`, `close`, `bind`, `listen`, `accept`, `connect`, `send`, `receive`, `shutdown`, local and peer address, `pair`; non-blocking mode; two Windows `ioctlsocket` queries | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
-| 4 | [SYS-0022](0022-socket-messages.md): Socket Messages | `sendMessage`/`receiveMessage`, vectored I/O, ancillary messages, descriptor passing, batches where the OS has them, packet info and ECN | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md) |
-| 5 | [SYS-0023](0023-socket-options.md): Socket Options | `Bool`, integer and bytes get and set per option level; typed accessors for timeouts, linger, pending error, peer credentials and multicast | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
+| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`, its constant types, option levels and names, `SocketError`, and the Windows rules | [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) (Windows) |
+| 2 | [SYS-0020](0020-socket-addresses-and-resolution.md): Socket Addresses and Name Resolution | `SocketAddress` with IPv4, IPv6 and Unix views, IP text forms, name resolution and interface lookup | [SYS-0019](0019-socket-descriptor.md) |
+| 3 | [SYS-0021](0021-socket-operations.md): Socket Operations | `open`, `bind`, `listen`, `accept`, `connect`, `send`, `receive`, `shutdown` and the rest, plus non-blocking mode | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
+| 4 | [SYS-0022](0022-socket-messages.md): Socket Messages | `sendMessage`/`receiveMessage`, vectored I/O, control messages, descriptor passing and batches | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md) |
+| 5 | [SYS-0023](0023-socket-options.md): Socket Options | Option get and set per level, plus typed accessors for timeouts, linger, credentials and multicast | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
 
 [SYS-0021](0021-socket-operations.md) and [SYS-0023](0023-socket-options.md) are reviewed in parallel.
 
@@ -47,23 +47,264 @@ The full API spec, [sockets-spec.md](sockets-spec.md), is the source of truth fo
 
 ## Motivation
 
-> TODO (prose): keep v1's three subsections and examples; add Windows and option-name examples.
+> TODO (prose): sockets are reached today through imported C APIs, which are error-prone, unwieldy, and spelled differently per C library. v1's opening paragraph can stay. The examples below are v1's, re-pinned to current commits, plus two new ones for v2 (option names and Windows).
 
 ### More portable constant spellings
 
-> TODO (prose): v1's swift-corelibs-foundation `Port.swift` example (`SOCK_STREAM`, `IPPROTO_TCP`), swift-nio `Linux.swift` (`SOCK_CLOEXEC`, `SOCK_NONBLOCK`) and swift-nio `System.swift` (`SHUT_*`), each with the after code. The `shutdown` excerpt's `// Windows` branch can now be filled too (`SD_RECEIVE`, `SD_SEND`, `SD_BOTH`).
+> TODO (prose): v1's framing: even the constants alone show the potential for cleanup. swift-corelibs-foundation defines two constants per C library.
+
+[swift-corelibs-foundation plays an import dance](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134) to define a couple of constants:
+
+```swift
+#if canImport(Darwin)
+import Darwin
+fileprivate let FOUNDATION_SOCK_STREAM = SOCK_STREAM
+fileprivate let FOUNDATION_IPPROTO_TCP = IPPROTO_TCP
+#endif
+
+#if canImport(Glibc) && !os(OpenBSD) && !os(FreeBSD)
+@preconcurrency import Glibc
+fileprivate let FOUNDATION_SOCK_STREAM = Int32(SOCK_STREAM.rawValue)
+fileprivate let FOUNDATION_IPPROTO_TCP = Int32(IPPROTO_TCP)
+#endif
+
+#if canImport(Musl)
+@preconcurrency import Musl
+fileprivate let FOUNDATION_SOCK_STREAM = Int32(SOCK_STREAM)
+fileprivate let FOUNDATION_IPPROTO_TCP = Int32(IPPROTO_TCP)
+#endif
+
+#if canImport(Glibc) && (os(OpenBSD) || os(FreeBSD))
+@preconcurrency import Glibc
+fileprivate let FOUNDATION_SOCK_STREAM = Int32(SOCK_STREAM)
+fileprivate let FOUNDATION_IPPROTO_TCP = Int32(IPPROTO_TCP)
+fileprivate let INADDR_ANY: in_addr_t = 0
+fileprivate let INADDR_LOOPBACK = 0x7f000001
+#endif
+
+#if canImport(Android)
+@preconcurrency import Android
+fileprivate let FOUNDATION_SOCK_STREAM = Int32(Android.SOCK_STREAM)
+fileprivate let FOUNDATION_IPPROTO_TCP = Int32(Android.IPPROTO_TCP)
+fileprivate let INADDR_ANY: in_addr_t = 0
+#endif
+```
+
+With this proposal:
+
+```swift
+import SystemPackage
+
+fileprivate let FOUNDATION_SOCK_STREAM = SocketDescriptor.ConnectionType.stream.rawValue
+fileprivate let FOUNDATION_IPPROTO_TCP = SocketDescriptor.ProtocolID.tcp.rawValue
+```
+
+> TODO (prose): the `INADDR_ANY` and `INADDR_LOOPBACK` definitions go away with [SYS-0020](0020-socket-addresses-and-resolution.md) (`SocketAddress.IPv4.Address.any`, `.loopback`).
+
+[swift-nio defines the socket creation flags](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Linux.swift#L182-L191) once per C library:
+
+```swift
+#if os(Android)
+static let SOCK_CLOEXEC = Android.SOCK_CLOEXEC
+static let SOCK_NONBLOCK = Android.SOCK_NONBLOCK
+#elseif canImport(Musl)
+static let SOCK_CLOEXEC = Musl.SOCK_CLOEXEC
+static let SOCK_NONBLOCK = Musl.SOCK_NONBLOCK
+#else
+static let SOCK_CLOEXEC = CInt(bitPattern: Glibc.SOCK_CLOEXEC.rawValue)
+static let SOCK_NONBLOCK = CInt(bitPattern: Glibc.SOCK_NONBLOCK.rawValue)
+#endif
+```
+
+With this proposal:
+
+```swift
+static let SOCK_CLOEXEC = SocketDescriptor.OpenOptions.closeOnExec.rawValue
+static let SOCK_NONBLOCK = SocketDescriptor.OpenOptions.nonBlocking.rawValue
+```
+
+> TODO (prose): the use sites improve further once operations take these types directly ([SYS-0021](0021-socket-operations.md)), and the `.rawValue`s go away.
 
 ### Option names that differ per platform
 
-> TODO (prose): NIO supplies Darwin's `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` through C shims (`CNIODarwin_IPV6_RECVPKTINFO`, System.swift:548; `CNIODarwin_IPV6_DONTFRAG`, BSDSocketAPI.swift:481), because the Darwin module doesn't import them ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed)). Show the before and after; pin links to a commit hash.
+> TODO (prose): some option names aren't imported at all, or are spelled differently per platform, so adopters write C shims. On Darwin, `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` are defined only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them, and swift-nio compiles a C shim to get them. System supplies the values itself.
+
+[swift-nio picks the packet-info option per platform](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L544-L567), through three C shim modules:
+
+```swift
+#if canImport(Darwin)
+static let IP_RECVPKTINFO: CInt = CNIODarwin.IP_RECVPKTINFO
+static let IP_PKTINFO: CInt = CNIODarwin.IP_PKTINFO
+
+static let IPV6_RECVPKTINFO: CInt = CNIODarwin_IPV6_RECVPKTINFO
+static let IPV6_PKTINFO: CInt = CNIODarwin_IPV6_PKTINFO
+#elseif os(Linux) || os(FreeBSD) || os(Android)
+static let IP_RECVPKTINFO: CInt = CInt(CNIOLinux.IP_PKTINFO)
+static let IP_PKTINFO: CInt = CInt(CNIOLinux.IP_PKTINFO)
+
+static let IPV6_RECVPKTINFO: CInt = CInt(CNIOLinux.IPV6_RECVPKTINFO)
+static let IPV6_PKTINFO: CInt = CInt(CNIOLinux.IPV6_PKTINFO)
+#elseif os(OpenBSD)
+static let IP_PKTINFO: CInt = CInt(-1)  // Not actually present.
+
+static let IPV6_RECVPKTINFO: CInt = CInt(CNIOOpenBSD.IPV6_RECVPKTINFO)
+static let IPV6_PKTINFO: CInt = CInt(CNIOOpenBSD.IPV6_PKTINFO)
+#elseif os(Windows)
+static let IP_RECVPKTINFO: CInt = CInt(WinSDK.IP_PKTINFO)
+static let IP_PKTINFO: CInt = CInt(WinSDK.IP_PKTINFO)
+
+static let IPV6_RECVPKTINFO: CInt = CInt(WinSDK.IPV6_PKTINFO)
+static let IPV6_PKTINFO: CInt = CInt(WinSDK.IPV6_PKTINFO)
+#endif
+```
+
+With this proposal, the option names are:
+
+```swift
+#if !os(FreeBSD) && !os(OpenBSD)
+static let IP_RECVPKTINFO = SocketDescriptor.IPOption.receivePacketInfo.rawValue
+#endif
+static let IPV6_RECVPKTINFO = SocketDescriptor.IPv6Option.receivePacketInfo.rawValue
+```
+
+> TODO (prose): FreeBSD and OpenBSD have no IPv4 packet-info option (they use `receiveDestinationAddress` and `receiveInterface`), so `IPOption.receivePacketInfo` doesn't exist there, and code that sets it keeps its `#if`, but the condition now says why. `IP_PKTINFO` and `IPV6_PKTINFO` here are control-message types, which [SYS-0022](0022-socket-messages.md) covers.
+
+[swift-nio's `ipv6_dontfrag`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L473-L487) needs the same shim, and exists only on Darwin and Linux:
+
+```swift
+#if canImport(Darwin) || os(Linux)
+extension NIOBSDSocket.Option {
+    /// Don't fragment outgoing IPv6 packets.
+    ///
+    /// - Seealso: https://datatracker.ietf.org/doc/html/rfc3542#section-11.2
+    @inlinable
+    public static var ipv6_dontfrag: NIOBSDSocket.Option {
+        #if canImport(Darwin)
+        NIOBSDSocket.Option(rawValue: CNIODarwin_IPV6_DONTFRAG)
+        #else
+        NIOBSDSocket.Option(rawValue: IPV6_DONTFRAG)
+        #endif
+    }
+}
+#endif
+```
+
+With this proposal, it exists on every platform:
+
+```swift
+extension NIOBSDSocket.Option {
+    /// Don't fragment outgoing IPv6 packets.
+    @inlinable
+    public static var ipv6_dontfrag: NIOBSDSocket.Option {
+        NIOBSDSocket.Option(rawValue: SocketDescriptor.IPv6Option.doNotFragment.rawValue)
+    }
+}
+```
 
 ### Windows
 
-> TODO (prose): a real Winsock `#if` example from swift-nio (for example `BSDSocketAPIWindows.swift:22-32`), and the same code with this pitch. Pin links.
+> TODO (prose): v1 left Windows out; forum feedback (Saleem, Jonathan) asked for it in the first pitch, because the type mappings were NIO's main friction on Windows. Today NIO keeps separate Unix and Windows paths even for the shutdown constants, and the shared constant definitions trap on Windows.
+
+[swift-nio defines the shutdown constants](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L456-L512) once per C library, with stubs that trap on Windows (excerpt; `@usableFromInline` and `UIO_MAXIOV` lines omitted):
+
+```swift
+#if canImport(Darwin)
+static let SHUT_RD: CInt = CInt(Darwin.SHUT_RD)
+static let SHUT_WR: CInt = CInt(Darwin.SHUT_WR)
+static let SHUT_RDWR: CInt = CInt(Darwin.SHUT_RDWR)
+#elseif os(Linux) || os(FreeBSD) || os(Android) || os(OpenBSD)
+#if canImport(Glibc)
+static let SHUT_RD: CInt = CInt(Glibc.SHUT_RD)
+static let SHUT_WR: CInt = CInt(Glibc.SHUT_WR)
+static let SHUT_RDWR: CInt = CInt(Glibc.SHUT_RDWR)
+#elseif canImport(Musl)
+static let SHUT_RD: CInt = CInt(Musl.SHUT_RD)
+static let SHUT_WR: CInt = CInt(Musl.SHUT_WR)
+static let SHUT_RDWR: CInt = CInt(Musl.SHUT_RDWR)
+#elseif canImport(Android)
+static let SHUT_RD: CInt = CInt(Android.SHUT_RD)
+static let SHUT_WR: CInt = CInt(Android.SHUT_WR)
+static let SHUT_RDWR: CInt = CInt(Android.SHUT_RDWR)
+#endif
+#else
+static var SHUT_RD: Int {
+    fatalError("unsupported OS")
+}
+static var SHUT_WR: Int {
+    fatalError("unsupported OS")
+}
+static var SHUT_RDWR: Int {
+    fatalError("unsupported OS")
+}
+#endif
+```
+
+Then it maps its `Shutdown` enum to C twice, [for Unix](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIPosix.swift#L21-L32):
+
+```swift
+extension Shutdown {
+    internal var cValue: CInt {
+        switch self {
+        case .RD:
+            return CInt(Posix.SHUT_RD)
+        case .WR:
+            return CInt(Posix.SHUT_WR)
+        case .RDWR:
+            return CInt(Posix.SHUT_RDWR)
+        }
+    }
+}
+```
+
+and [for Windows](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L177-L188):
+
+```swift
+extension Shutdown {
+    internal var cValue: CInt {
+        switch self {
+        case .RD:
+            return WinSDK.SD_RECEIVE
+        case .WR:
+            return WinSDK.SD_SEND
+        case .RDWR:
+            return WinSDK.SD_BOTH
+        }
+    }
+}
+```
+
+With this proposal, all of that is one mapping, on every platform:
+
+```swift
+extension Shutdown {
+    internal var cValue: CInt {
+        switch self {
+        case .RD: SocketDescriptor.ShutdownKind.read.rawValue
+        case .WR: SocketDescriptor.ShutdownKind.write.rawValue
+        case .RDWR: SocketDescriptor.ShutdownKind.readWrite.rawValue
+        }
+    }
+}
+```
+
+> TODO (prose): once [SYS-0021](0021-socket-operations.md)'s `shutdown(_:)` takes `ShutdownKind` directly, the mapping goes away entirely.
 
 ### Checking that a descriptor is a socket
 
-> TODO (prose): v1's `stat()` versus `SocketDescriptor(fd)` example, unchanged (Unix only).
+> TODO (prose): v1's text: one operation this pitch does include is testing whether a file descriptor is a socket (Unix only).
+
+Today, System can tell whether a file descriptor refers to a socket, using `stat` ([SYS-0006](https://github.com/apple/swift-system/blob/main/Proposals/0006-system-stat.md)):
+
+```swift
+guard try fd.stat().type == .socket else { throw Errno.notSocket }
+// `fd` is still a `FileDescriptor`; nothing in its type says it's a socket
+```
+
+With this proposal, the check produces a value whose type says it's a socket:
+
+```swift
+let socket = try SocketDescriptor(fd)   // throws Errno.notSocket or Errno.badFileDescriptor
+```
 
 ## Proposed solution
 
@@ -1127,12 +1368,8 @@ extension Win32.SocketError {
 #endif
 ```
 
-- `SocketError` on Windows has `.wouldBlock` but no `.resourceTemporarilyUnavailable`: Windows has only `WSAEWOULDBLOCK`. On every Unix platform, `EAGAIN == EWOULDBLOCK`.
-- Other Windows-only codes stay unnamed and are reachable through `rawValue`: the provider codes `socket` can return (`WSAEINVALIDPROVIDER`, `WSAEINVALIDPROCTABLE`, `WSAEPROVIDERFAILEDINIT`), `WSAEDISCON` from `WSARecv`, and the service lookup, QOS and `WSAECANCELLED` codes.
-- On non-Windows platforms, `Win32.SocketError` is an unavailable stub.
-- Conversions between `Win32.SocketError` and `Win32Error` are bit-pattern conversions. A value-preserving conversion between `CInt` and `DWORD` would trap at or above `0x80000000`.
-- System reads `WSAGetLastError()` immediately after the failing call. `WSAStartup` and `GetAddrInfoW`/`GetNameInfoW` return their error code directly, and System uses that.
-- System never converts a `SocketError` to `Errno`, or the reverse.
+- Other Windows-only codes are reachable through `rawValue` (listed in the Appendix, **Known constants not included**).
+- Conversions between `Win32.SocketError` and `Win32Error` are bit-pattern conversions, because a value-preserving conversion between `CInt` and `DWORD` would trap at or above `0x80000000`.
 
 ### Descriptions
 
@@ -1154,38 +1391,33 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 ### `SocketDescriptor`
 
 - `rawValue` is `SOCKET` (`UINT_PTR`), not `CInt`.
-- `fileDescriptor`, `init(_:)` and `init(unchecked:)` are declared `@available(Windows, unavailable, message:)`, so a call explains itself. A `SOCKET` is not a CRT file descriptor; Microsoft allows socket handles with `ReadFile`/`WriteFile` (at a cost for non-IFS providers) but says not to use `DuplicateHandle` on them; they are closed with `closesocket`; and sockets from `socket()` are overlapped, so the CRT's `read` and `write` can report completion while the kernel still owns the buffer.
+- `fileDescriptor`, `init(_:)` and `init(unchecked:)` are declared `@available(Windows, unavailable, message:)`, so a call explains itself: a `SOCKET` is not a C runtime file descriptor, and is closed with `closesocket`.
 - No `invalid` constant (`INVALID_SOCKET`). Calls that return a socket throw instead.
 
 ### Constants
 
-- Constant and option-name types keep `CInt` raw values on Windows.
-- Members unavailable on Windows: `Domain.routing`, `.keyManagement`, `.vsock`, `.packet`, `.system`, `.networkDevice`; `ConnectionType.reliablyDeliveredMessage`, `.sequencedPacketStream`; `ProtocolID.mptcp`; `MessageFlags.endOfRecord`, `.receivedDescriptorsCloseOnExec`, `.receivedDescriptorsCloseOnFork`, `.waitForOne`; `OpenOptions.nonBlocking` and `.closeOnFork`.
+- Members unavailable on Windows are listed in the Appendix, **Platform availability**.
 - `MessageFlags.noSignal` exists on Windows with value 0 and no effect, so the same code compiles everywhere.
 - `OpenOptions.closeOnExec` maps to `WSA_FLAG_NO_HANDLE_INHERIT`, which `WSASocketW` takes to stop child processes inheriting the socket, as released `FileDescriptor.OpenOptions.closeOnExec` maps to `O_NOINHERIT`. For review by Windows experts.
-- Windows defines `SOCK_RDM` and `SOCK_SEQPACKET`, but no in-box provider supports `SOCK_SEQPACKET`, and only the optional Reliable Multicast provider supports `SOCK_RDM`.
-- Windows `AF_HYPERV` uses different addresses from `AF_VSOCK` and would be a separate constant.
 - `ShutdownKind` maps to `SD_RECEIVE`, `SD_SEND`, `SD_BOTH`.
 
 ### Option names
 
-- Unavailable: `OptionLevel.local`, `.mptcp`; `reusePort`, `doNotRoute`, `sendLowWaterMark`, `receiveLowWaterMark`, `noSigPipe`, `peerCredentials`, `timestamp`; `maxSegmentSize`, `TCPOption.info`, `connectionInfo`; `UDPOption` members; `IPOption.receiveDestinationAddress`, `.receiveInterface`; `LocalOption` and `MPTCPOption` members.
+- Unavailable members are listed in the Appendix, **Platform availability**.
 - Windows only: `exclusiveAddressUse`, and `receiveExplicitCongestionNotification` on `IPOption` and `IPv6Option`.
 - `IPOption.doNotFragment` maps to `IP_DONTFRAGMENT`; `IPv6Option.receivePacketInfo` maps to `IPV6_PKTINFO`; `TCP_KEEPIDLE` is an alias of `TCP_KEEPALIVE`.
 
 ### Errors
 
 - `SocketError` is `Win32.SocketError`, wrapping `WSAGetLastError()` unchanged.
-- Naming shares names, not values: on Windows, ten `Errno` constants already hold Winsock values (`socketTypeNotSupported`, `notSupported` (10045), `protocolFamilyNotSupported`, `socketShutdown`, `tooManyReferences`, `hostIsDown`, `tooManyUsers`, `diskQuotaExceeded`, `staleNFSFileHandle`, `tooManyRemoteLevels`); the rest, including `wouldBlock` and `connectionReset`, hold C runtime values.
-  - `Errno.socketShutdown` equals `SocketError.socketShutdown`, but `Errno.connectionReset` does not equal `SocketError.connectionReset`.
-  - `WSAEOPNOTSUPP` is `.notSupportedOnSocket`, while Windows `Errno.notSupported` already holds 10045.
+- The names are shared with `Errno`, not the values: on Windows, `Errno.connectionReset` holds the C runtime's value, so it doesn't equal `SocketError.connectionReset`. Catch socket errors as `SocketError`.
 
 ### Linkage and startup
 
-- Importing the Winsock module autolinks `WS2_32.Lib`. The module is `WinSDK.WinSock2` in Swift 6.1, 6.2 and 6.3 and `WinSDK.UM.WinSock2` on main; System imports `WinSDK`, so the same code builds with both, as swift-system and swift-nio already do. Importing `WinSDK` also autolinks `iphlpapi.lib`, which [SYS-0020](0020-socket-addresses-and-resolution.md)'s interface lookups need.
+- System imports `WinSDK`, which autolinks `WS2_32.Lib` (and `iphlpapi.lib`, which [SYS-0020](0020-socket-addresses-and-resolution.md)'s interface lookups need).
 - `WSAStartup` must precede any Winsock call, `getaddrinfo` included, and is reference-counted with `WSACleanup`. System calls it itself, lazily, on the first call that touches Winsock (creating a socket, resolving a name, or any other Winsock call), once per process behind a thread-safe once-guard (`WSAStartup` isn't thread-safe under Wine), requesting version 2.2.
 - System never calls `WSACleanup`: process exit cleans up, and System's reference keeps Winsock started even when a caller pairs its own `WSAStartup` and `WSACleanup`.
-- A startup failure throws its error as `Win32.SocketError` from the call that triggered it; System never asserts or exits. A failure is remembered: every later Winsock call throws the same error, with no retry (Go's `sync.OnceFunc` does the same; Rust's standard library instead tries again on the next call). There is no public API. A call on an adopted `SOCKET` runs the same once-guard.
+- A startup failure throws its error as `Win32.SocketError` from the call that triggered it. A failure is remembered: every later Winsock call throws the same error, with no retry (Go's `sync.OnceFunc` does the same; Rust's standard library instead tries again on the next call). There is no public API. A call on an adopted `SOCKET` runs the same once-guard.
 - Startup and linkage are per-platform hooks, not Windows special cases. A future platform whose socket layer needs initialization or a link library (for example lwIP) supplies its own.
 
 ## Source compatibility
@@ -1285,7 +1517,7 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Windows errors as `Errno`
 
-- Lost: System never converts lossily between error domains, and Windows `Errno` mostly holds C runtime values.
+- Lost: the conversion would be lossy, because Windows `Errno` mostly holds C runtime values, not Winsock's. An explicit conversion could still be added later.
 
 ### Naming every Winsock code
 

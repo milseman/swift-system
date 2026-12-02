@@ -22,25 +22,235 @@
 
 ## Motivation
 
-> TODO (prose): show the C and `#if` dance around `sockaddr_*`, `sin_len`, byte order, `inet_pton`/`inet_ntop` and `getaddrinfo`, then the same code with this pitch. Pin every link to a commit hash.
+> TODO (prose): working with socket addresses today means the C structs directly: `sockaddr_in`, `sockaddr_in6`, `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW` with UTF-16 strings. Adopters write each of these once per platform. The examples below are real adopter code at pinned commits, each followed by the same code with this pitch.
 
-Candidate adopter code:
+### Name resolution
 
-- swift-corelibs-foundation `Port.swift#L103-L134` at `06fda2da7d917f85a0b72ea747f893ad3801b3c4`: the `INADDR_ANY`/`INADDR_LOOPBACK` definitions that [SYS-0019](0019-socket-descriptor.md) says "remain until socket addresses are pitched". Becomes `IPv4.Address.any`/`.loopback`.
-- swift-corelibs-foundation `Port.swift` lines 185-300: `fileprivate` builders for `sockaddr_in`/`sockaddr_in6`; becomes `IPv4(address:port:)` and the Swift-named members on the C structs. Line 570 `inet_pton` becomes `IPv4.Address(_:)`.
-- swift-corelibs-foundation `Host.swift` lines 215-345 (`_resolve`): separate `getaddrinfo` and `GetAddrInfoW` paths plus `getnameinfo`/`GetNameInfoW` loops; becomes `resolve` plus `reverseLookup`. The Android `size_t` shim at lines 27-30 goes away.
-- swift-nio `NIOCore/SocketAddresses.swift`:
-  - lines 16-44: the Windows import block and private `in_port_t`/`sa_family_t` aliases;
-  - lines 344-363: `init(unixDomainSocketPath:)`, becomes `Unix(FilePath(path))`;
-  - lines 375-455: `init(ipAddress:port:)` and `_parseScopedIPv6`, becomes `IPv4(_:port:)`/`IPv6(_:port:)` (zones work on Windows too; NIO throws there, 395-399);
-  - lines 539-613: `makeAddressResolvingHost`, becomes `resolve(hostname:port:)` with one code path and no `gai_strerrorA`;
-  - lines 618-717 and 722-746: `==`, `hash` and `isMulticast` with `#if os(Windows)` at every `s_addr` access;
-  - lines 756-773: `inet_ntop` descriptions.
-- swift-nio `NIOPosix/GetaddrinfoResolver.swift` lines 138-246: `resolveBlocking` and `parseAndPublishResults`; becomes `SocketAddress.resolve`. The WinSDK imports at 39-49 go.
-- swift-nio `NIOCore/Interfaces.swift` lines 179 and 458: `if_nametoindex`; becomes `NetworkInterface(named:)`.
-- The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s "Connecting as a TCP Client with DNS Resolution" example (`getaddrinfo`, `freeaddrinfo`, `socket`, `connect`).
+> TODO (prose): swift-corelibs-foundation's `Host` resolves names with two separate implementations, `GetAddrInfoW`/`GetNameInfoW` with UTF-16 buffers on Windows and `getaddrinfo`/`getnameinfo` elsewhere, with a `#if` inside the Unix path for the socket type's import shape and another for `getnameinfo`'s buffer-length type. `resolve` and `reverseLookup` are one code path on every platform, copy the results out (no `freeaddrinfo`), and throw a typed error.
 
-> TODO (prose): link the line references above at swift-nio `b440f7bae8894b5ec42e0f1842fcd77483ab3984` and swift-corelibs-foundation `06fda2da7d917f85a0b72ea747f893ad3801b3c4` (Foundation's `Port.swift` and `Host.swift` are unchanged since `4b97211`), and re-check the swift-nio line numbers at that commit.
+[swift-corelibs-foundation's `Host._resolve()`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Host.swift#L215-L345):
+
+```swift
+internal func _resolve() {
+    guard _resolved == false else { return }
+#if os(Windows)
+    if let info = _info {
+      if _type == .current { return _resolveCurrent(withInfo: info) }
+
+      var hints: ADDRINFOW = ADDRINFOW()
+      memset(&hints, 0, MemoryLayout<ADDRINFOW>.size)
+
+      switch (_type) {
+      case .name:
+        hints.ai_flags = AI_PASSIVE | AI_CANONNAME
+      case .address:
+        hints.ai_flags = AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST
+      case .current:
+        break
+      }
+      hints.ai_family = AF_UNSPEC
+      hints.ai_socktype = SOCK_STREAM
+      hints.ai_protocol = IPPROTO_TCP.rawValue
+
+      var aiResult: UnsafeMutablePointer<ADDRINFOW>?
+      var bSucceeded: Bool = false
+      info.withCString(encodedAs: UTF16.self) {
+        if GetAddrInfoW($0, nil, &hints, &aiResult) == 0 {
+          bSucceeded = true
+        }
+      }
+      guard bSucceeded == true else { return }
+      defer { FreeAddrInfoW(aiResult) }
+
+      var wszHostName: [WCHAR] = Array<WCHAR>(repeating: 0, count: Int(NI_MAXHOST))
+
+      while aiResult != nil {
+        let aiInfo: ADDRINFOW = aiResult!.pointee
+        var sa_len: socklen_t = 0
+
+        switch aiInfo.ai_family {
+        case AF_INET:
+          sa_len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        case AF_INET6:
+          sa_len = socklen_t(MemoryLayout<sockaddr_in6>.size)
+        default:
+          aiResult = aiInfo.ai_next
+          continue
+        }
+
+        let lookup = { (content: inout [String], flags: Int32) in
+          if GetNameInfoW(aiInfo.ai_addr, sa_len, &wszHostName,
+                          NI_MAXHOST, nil, 0, flags) == 0 {
+            content.append(String(decodingCString: &wszHostName,
+                                  as: UTF16.self))
+          }
+        }
+
+        lookup(&_addresses, NI_NUMERICHOST)
+        lookup(&_names, NI_NAMEREQD)
+        lookup(&_names, NI_NOFQDN | NI_NAMEREQD)
+
+        aiResult = aiInfo.ai_next
+      }
+
+      _resolved = true
+    }
+#elseif os(WASI) // WASI does not have getaddrinfo
+    if let info = _info {
+        _names = [info]
+        _resolved = true
+    }
+#else
+    if let info = _info {
+        var flags: Int32 = 0
+        switch (_type) {
+        case .name:
+            flags = AI_PASSIVE | AI_CANONNAME
+        case .address:
+            flags = AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST
+        case .current:
+            _resolveCurrent(withInfo: info)
+            return
+        }
+        var hints = addrinfo()
+        hints.ai_family = PF_UNSPEC
+#if os(macOS) || os(iOS) || os(Android) || os(OpenBSD) || canImport(Musl) || os(FreeBSD)
+        hints.ai_socktype = SOCK_STREAM
+#else
+        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
+#endif
+
+        hints.ai_flags = flags
+
+        var res0: UnsafeMutablePointer<addrinfo>? = nil
+        let r = getaddrinfo(info, nil, &hints, &res0)
+        defer {
+            freeaddrinfo(res0)
+        }
+        if r != 0 {
+            return
+        }
+        var res: UnsafeMutablePointer<addrinfo>? = res0
+        let host = UnsafeMutablePointer<Int8>.allocate(capacity: Int(NI_MAXHOST))
+        defer {
+            host.deallocate()
+        }
+        while res != nil {
+            let info = res!.pointee
+            let family = info.ai_family
+            if family != AF_INET && family != AF_INET6 {
+                res = info.ai_next
+                continue
+            }
+            let sa_len: socklen_t = socklen_t((family == AF_INET6) ? MemoryLayout<sockaddr_in6>.size : MemoryLayout<sockaddr_in>.size)
+            let lookupInfo = { (content: inout [String], flags: Int32) in
+#if os(OpenBSD) || os(FreeBSD)
+                let hostlen = size_t(NI_MAXHOST)
+#else
+                let hostlen = socklen_t(NI_MAXHOST)
+#endif
+                if getnameinfo(info.ai_addr, sa_len, host, hostlen, nil, 0, flags) == 0 {
+                    content.append(String(cString: host))
+                }
+            }
+            lookupInfo(&_addresses, NI_NUMERICHOST)
+            lookupInfo(&_names, NI_NAMEREQD)
+            lookupInfo(&_names, NI_NOFQDN|NI_NAMEREQD)
+            res = info.ai_next
+        }
+        _resolved = true
+    }
+#endif
+}
+```
+
+With this proposal:
+
+```swift
+internal func _resolve() {
+    guard _resolved == false else { return }
+#if os(WASI) // WASI does not have getaddrinfo
+    if let info = _info {
+        _names = [info]
+        _resolved = true
+    }
+#else
+    if let info = _info {
+        let flags: SocketAddress.ResolutionFlags
+        switch (_type) {
+        case .name:
+            flags = [.passive, .canonicalName]
+        case .address:
+            flags = [.passive, .canonicalName, .numericHost]
+        case .current:
+            _resolveCurrent(withInfo: info)
+            return
+        }
+        let hints = SocketAddress.ResolutionHints(socketType: .stream, flags: flags)
+        guard let results = try? SocketAddress.resolve(hostname: info, hints: hints) else { return }
+        for result in results where result.family == .ipv4 || result.family == .ipv6 {
+            let address = result.address
+            if let numeric = try? address.reverseLookup(flags: .numericHost) {
+                _addresses.append(numeric.hostname)
+            }
+            if let name = try? address.reverseLookup(flags: .nameRequired) {
+                _names.append(name.hostname)
+            }
+            if let name = try? address.reverseLookup(flags: [.noFullyQualified, .nameRequired]) {
+                _names.append(name.hostname)
+            }
+        }
+        _resolved = true
+    }
+#endif
+}
+```
+
+> TODO (prose): the WASI branch stays, because WASI is out of scope for this series. swift-nio's resolver has the same split ([`GetaddrinfoResolver.swift:138-246`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L246), with its WinSDK imports at [39-49](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L39-L49)), as does its [`makeAddressResolvingHost`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L539-L613), which also calls `gai_strerrorA` on Windows.
+
+### Addresses as values
+
+> TODO (prose): adopters reach into the C structs to compare or classify addresses, and the field names differ on Windows (`sin_addr.S_un.S_addr` versus `sin_addr.s_addr`), so each access is wrapped in `#if`. The address types here are values with their own equality and classification, the same on every platform.
+
+[swift-nio's `isMulticast`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L722-L746) (excerpt):
+
+```swift
+case .v4(let v4Addr):
+    // For IPv4 a multicast address is in the range 224.0.0.0/4.
+    // The easy way to check if this is the case is to just mask off
+    // the address.
+    #if os(Windows)
+    let v4WireAddress = v4Addr.address.sin_addr.S_un.S_addr
+    let mask = UInt32(0xF000_0000).bigEndian
+    let subnet = UInt32(0xE000_0000).bigEndian
+    #else
+    let v4WireAddress = v4Addr.address.sin_addr.s_addr
+    let mask = in_addr_t(0xF000_0000 as UInt32).bigEndian
+    let subnet = in_addr_t(0xE000_0000 as UInt32).bigEndian
+    #endif
+    return v4WireAddress & mask == subnet
+case .v6(let v6Addr):
+    // For IPv6 a multicast address is in the range ff00::/8.
+    // Here we don't need a bitmask, as all the top bits are set,
+    // so we can just ask for equality on the top byte.
+    var v6WireAddress = v6Addr.address.sin6_addr
+    return withUnsafeBytes(of: &v6WireAddress) { $0[0] == 0xff }
+```
+
+With this proposal:
+
+```swift
+case .v4(let v4Addr):
+    return SystemPackage.SocketAddress.IPv4(rawValue: v4Addr.address).address.isMulticast
+case .v6(let v6Addr):
+    return SystemPackage.SocketAddress.IPv6(rawValue: v6Addr.address).address.isMulticast
+```
+
+> TODO (prose): swift-nio has its own `SocketAddress`, which shadows System's inside NIO, so the module name qualifies it here. NIO's [`==`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) has the same `#if os(Windows)` at every `s_addr` access; `IPv4` and `IPv6` equality here compare the same fields NIO does.
+
+### Constants and builders
+
+> TODO (prose): swift-corelibs-foundation defines `INADDR_ANY` and `INADDR_LOOPBACK` itself on the platforms whose modules don't import them ([`Port.swift:103-134`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134), shown in [SYS-0019](0019-socket-descriptor.md)); they become `SocketAddress.IPv4.Address.any` and `.loopback`. Its `fileprivate` `sockaddr_in`/`sockaddr_in6` builders ([`Port.swift:185-300`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L185-L300)) become `IPv4(address:port:)` and the Swift-named members on the C structs, and its `inet_pton` call ([`Port.swift:570`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L570)) becomes `IPv4.Address(_:)`. In swift-nio, [`init(ipAddress:port:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L375-L455) becomes `IPv4(_:port:)`/`IPv6(_:port:)`, and IPv6 zones work on Windows too (NIO [throws there](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L395-L399)); [`init(unixDomainSocketPath:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L344-L363) becomes `Unix(FilePath(path))`; and the [`if_nametoindex`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/Interfaces.swift#L179) calls become `NetworkInterface(named:)`. Pick one more before/after from these if the section needs it.
 
 ## Proposed solution
 
@@ -698,7 +908,7 @@ Declared in [SYS-0019](0019-socket-descriptor.md) v2 on `Win32.SocketError`: `te
 
 Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
-- **Separate domains:** `AddressResolutionError` is never converted to `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
+- **Separate types:** `AddressResolutionError` is its own type, separate from `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 - **Equality, hashing and coding** use `rawValue` and `systemError`, and are written explicitly: the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
 - **Darwin:** the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL` and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS` (unknown flags are ignored). Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
 - **`description`:** `gai_strerror` on Unix (static strings on Darwin and musl).

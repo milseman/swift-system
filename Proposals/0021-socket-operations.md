@@ -22,14 +22,151 @@
 
 ## Motivation
 
-> TODO (prose): show the C or `#if` dance from real adopters, then the same code with this pitch. Pin every link to a commit (commits are recorded in the options survey). Candidates:
+> TODO (prose): every adopter writes the socket calls once per C library, plus a Windows path, and each platform-specific step (atomic non-blocking creation, SIGPIPE suppression, `EINTR` loops, Windows `ioctlsocket`) is reimplemented in each package. The examples below are real adopter code at pinned commits, each followed by the same code with this pitch.
 
-- Non-blocking mode, set four different ways in one package: swift-nio `BaseSocket.swift:182-185` (`SOCK_NONBLOCK` in `socket()` on Linux), `ServerSocket.swift:111-116` (`accept4(..., SOCK_NONBLOCK)`), `System.swift:1083-1087` (`fcntl(F_SETFL, flags | O_NONBLOCK)` elsewhere), `BSDSocketAPIWindows.swift:620-622` (`ioctlsocket(FIONBIO)` on Windows). Maps to `open(..., nonBlocking:)`, `accept(nonBlocking:)` and `setNonBlocking(_:)`.
-- FlyingFox `Socket.swift:131-133` and `AsyncSocket.swift:120`: `fcntl(F_SETFL, O_NONBLOCK)` overwrites the other status flags instead of ORing them in; `Socket+WinSock2.swift:41, 119-120` fakes `O_NONBLOCK = 1` on Windows to reach `ioctlsocket(FIONBIO)`.
-- SIGPIPE opt-outs, one per platform: swift-nio `SocketProtocols.swift:113` (`fcntl(F_SETNOSIGPIPE)` on Darwin) and `:85-93` (process-wide `signal(SIGPIPE, SIG_IGN)` on Linux); BlueSocket `Socket.swift:2971-2973, 3748-3756` (`MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` elsewhere); swifter `Socket.swift:114, 214-222`; FlyingFox `Socket+Glibc.swift:185`, `HTTPServer.swift:170` (listening socket only). Maps to `send(_:flags: .noSignal)` (see **SIGPIPE** below).
-- swift-corelibs-foundation `Process.swift:462-468`: a Windows `socketpair` emulation over loopback with `TCP_NODELAY` and `FIONBIO`. Relevant to `pair()` being Unix-only.
-- swift-corelibs-foundation `CFSocket.c:206, 604-605`: defines `ioctlsocket(FIONBIO)` as `ioctl()` on POSIX to share one code path.
-- The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s TCP server, TCP client and UDP examples (socket, bind, listen, accept with `sockaddr` casts and `EINTR` loops): illustrative, not from an adopter.
+### Non-blocking accept
+
+> TODO (prose): swift-nio accepts with `accept4(SOCK_NONBLOCK)` on Linux, and elsewhere with `accept` followed by `fcntl` (or `ioctlsocket` on Windows), closing the new socket if that second step fails. `accept(nonBlocking:)` does the same on every platform, including the cleanup ([spec §11](sockets-spec.md#11-non-blocking-p3-layer-2-settled)). NIO sets the mode four ways in all: `socket(SOCK_NONBLOCK)` on Linux ([`BaseSocket.swift:182-185`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L182-L185)), `accept4` (below), `fcntl(F_SETFL, flags | O_NONBLOCK)` ([`System.swift:1083-1087`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L1083-L1087)) and `ioctlsocket(FIONBIO)` on Windows ([`BSDSocketAPIWindows.swift:620-622`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L620-L622)). `makeSocket` has the same shape as `accept` and becomes `SocketDescriptor.open(_:_:protocol:nonBlocking:)`.
+
+[swift-nio's `ServerSocket.accept(setNonBlocking:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/ServerSocket.swift#L107-L140):
+
+```swift
+func accept(setNonBlocking: Bool = false) throws -> Socket? {
+    try withUnsafeHandle { fd in
+        #if os(Linux)
+        let flags: Int32
+        if setNonBlocking {
+            flags = Linux.SOCK_NONBLOCK
+        } else {
+            flags = 0
+        }
+        let result = try Linux.accept4(descriptor: fd, addr: nil, len: nil, flags: flags)
+        #else
+        let result = try NIOBSDSocket.accept(socket: fd, address: nil, address_len: nil)
+        #endif
+
+        guard let fd = result else {
+            return nil
+        }
+
+        let sock = try Socket(socket: fd)
+
+        #if !os(Linux)
+        if setNonBlocking {
+            do {
+                try sock.setNonBlocking()
+            } catch {
+                // best effort
+                try? sock.close()
+                throw error
+            }
+        }
+        #endif
+        return sock
+    }
+}
+```
+
+With this proposal:
+
+```swift
+func accept(setNonBlocking: Bool = false) throws -> Socket? {
+    try withUnsafeHandle { fd in
+        let accepted: SocketDescriptor
+        do {
+            accepted = try SocketDescriptor(rawValue: fd).accept(nonBlocking: setNonBlocking)
+        } catch SocketError.wouldBlock {
+            return nil
+        }
+        return try Socket(socket: accepted.rawValue)
+    }
+}
+```
+
+> TODO (prose): `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. NIO's `accept4` path is Linux-only; Android, FreeBSD and OpenBSD have `accept4` too, and System uses it wherever it exists.
+
+### SIGPIPE
+
+> TODO (prose): on Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every surveyed adopter opts out, each a different way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox do it their own ways. Whether `send` should suppress SIGPIPE by default is an open question (see **SIGPIPE** below); this example uses the explicit flag either way.
+
+[BlueSocket's `write(from:bufSize:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L2969-L3039) (excerpt; the TLS delegate path is left out):
+
+```swift
+var sent = 0
+var sendFlags: Int32 = 0
+#if os(Linux)
+    // Ignore SIGPIPE to avoid process termination if the reader has closed the connection.
+    // On Linux, we set the MSG_NOSIGNAL send flag. On OSX, we set SO_NOSIGPIPE during init().
+    sendFlags = Int32(MSG_NOSIGNAL)
+#endif
+while sent < bufSize {
+    var s = 0
+    #if os(Linux)
+        s = Glibc.send(self.socketfd, buffer.advanced(by: sent), Int(bufSize - sent), sendFlags)
+    #else
+        s = Darwin.send(self.socketfd, buffer.advanced(by: sent), Int(bufSize - sent), sendFlags)
+    #endif
+    if s <= 0 {
+
+        if errno == EAGAIN && !isBlocking {
+
+            // We have written out as much as we can...
+            return sent
+        }
+
+        // - Handle a connection reset by peer (ECONNRESET) and throw a different exception...
+        if errno == ECONNRESET {
+            self.remoteConnectionClosed = true
+            throw Error(code: Socket.SOCKET_ERR_CONNECTION_RESET, reason: self.lastError())
+        }
+
+        throw Error(code: Socket.SOCKET_ERR_WRITE_FAILED, reason: self.lastError())
+    }
+    sent += s
+}
+return sent
+```
+
+and, for platforms other than Linux, [at initialization](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L3748-L3760):
+
+```swift
+var on: Int32 = 1
+if setsockopt(self.socketfd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayout<Int32>.size)) < 0 {
+    throw Error(code: Socket.SOCKET_ERR_SETSOCKOPT_FAILED, reason: self.lastError())
+}
+```
+
+With this proposal, one send on every platform, and no setup:
+
+```swift
+let socket = SocketDescriptor(rawValue: self.socketfd)
+var sent = 0
+while sent < bufSize {
+    let chunk = UnsafeRawBufferPointer(start: buffer.advanced(by: sent), count: Int(bufSize - sent))
+    do {
+        sent += try socket.send(chunk, flags: .noSignal)
+    } catch SocketError.wouldBlock where !isBlocking {
+        // We have written out as much as we can...
+        return sent
+    } catch SocketError.connectionReset {
+        self.remoteConnectionClosed = true
+        throw Error(code: Socket.SOCKET_ERR_CONNECTION_RESET, reason: "\(SocketError.connectionReset)")
+    } catch {
+        throw Error(code: Socket.SOCKET_ERR_WRITE_FAILED, reason: "\(error)")
+    }
+}
+return sent
+```
+
+> TODO (prose): `.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11; on Windows it has no effect, so the same line compiles everywhere ([SYS-0019](0019-socket-descriptor.md)). `send` retries `EINTR` itself (`retryOnInterrupt: true`).
+
+### More candidates
+
+> TODO (prose): pick from these if a section needs another example.
+> - FlyingFox sets non-blocking mode with `fcntl(F_SETFL, O_NONBLOCK)` alone ([`Socket.swift:131-133`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket.swift#L131-L133), called from [`AsyncSocket.swift:120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/AsyncSocket.swift#L120)), replacing the other status flags rather than adding to them, and defines its own `O_NONBLOCK` on Windows ([`Socket+WinSock2.swift:41`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L41)) to reach `ioctlsocket(FIONBIO)` ([`:119-120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L119-L120)). `setNonBlocking(_:)` reads the flags first, and maps to `ioctlsocket` on Windows.
+> - swift-corelibs-foundation emulates `socketpair` on Windows over loopback ([`Process.swift:462-468`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Process.swift#L462-L468)); relevant to `pair` being Unix-only.
+> - swift-corelibs-foundation defines `ioctlsocket(FIONBIO)` as `ioctl` on POSIX to share one code path ([`CFSocket.c:206`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L206), [`:604-605`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L604-L605)).
+> - The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s TCP server, client and UDP examples, which are illustrative rather than from an adopter.
 
 ## Proposed solution
 
@@ -406,19 +543,14 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 > TODO (prose): what's shared, what diverges. Facts:
 
 - `SocketDescriptor` stores a `SOCKET` and has no `FileDescriptor` conversion ([SYS-0019](0019-socket-descriptor.md)).
-- Errors are `Win32.SocketError`, captured with `WSAGetLastError()` immediately after the call.
 - Winsock must be started before any socket call (`WSAStartup`). System does it lazily, on the first call that touches Winsock, once per process, and never calls `WSACleanup` ([SYS-0019](0019-socket-descriptor.md)). A startup failure throws `Win32.SocketError` from that call.
-- `open` uses `WSASocketW` with `WSA_FLAG_OVERLAPPED`, matching `socket()`'s default; without it, `SO_RCVTIMEO`/`SO_SNDTIMEO` silently never take effect.
 - Inheritance: sockets are inheritable by child processes by default. `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `options: [.closeOnExec]` passes it, as `FileDescriptor.OpenOptions.closeOnExec` is `O_NOINHERIT` on Windows. An accepted socket keeps the listener's inheritable or non-inheritable state (Microsoft documents only "same properties as socket s"; .NET's Windows tests and Rust std rely on it). For review by Windows experts.
 - `close` is `closesocket`. On a non-blocking socket with a nonzero linger it can fail with `.wouldBlock` while the handle stays open; System doesn't retry (as `FileDescriptor.close()` never does), and the docs tell the caller to call `close()` again, or to clear the linger or switch to blocking first.
-- All lengths are 32-bit `int`, so buffers are clamped to `Int32.max`.
-- `listen`: `SOMAXCONN` is `0x7fffffff` (the Winsock 2 header; windows-sys reports the old `winsock.h` value, 5). `listen` and `getsockname` on an unbound socket fail with `WSAEINVAL` (no autobind).
 - `pair` is unavailable. A loopback emulation (as swift-corelibs-foundation does) could come later.
-- Non-blocking `connect` gives `.wouldBlock`, not `.nowInProgress`; `select` reports a failed connect in exceptfds. After `WSAECONNREFUSED`, `WSAENETUNREACH` or `WSAETIMEDOUT`, `connect` may be called again on the same socket.
+- Errors are `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)). A non-blocking `connect` throws `.wouldBlock`, not `.nowInProgress`.
 - No SIGPIPE: a broken connection gives `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`.
 - A datagram larger than the buffer: Winsock fills the buffer, then `receive` throws `.messageTooLong`; the span doesn't advance. A UDP receive after an ICMP port unreachable throws `.connectionReset`.
-- `WSAEINTR` means a cancelled blocking call (`WSACancelBlockingCall`, removed in Winsock 2.2), not a signal.
-- Non-blocking: `setNonBlocking` uses `ioctlsocket(FIONBIO)`. `WSAEventSelect` and `WSAAsyncSelect` force non-blocking mode, and while either is active, `setNonBlocking(false)` fails with `WSAEINVAL`; an accepted socket inherits the listener's selection. Windows can't report the mode, so `isNonBlocking()` is unavailable. The fused `open` and `accept` are two steps.
+- Non-blocking: `setNonBlocking` uses `ioctlsocket(FIONBIO)`. Windows can't report the mode, so `isNonBlocking()` is unavailable.
 
 `int ioctlsocket(SOCKET s, long cmd, u_long *argp)` commands:
 

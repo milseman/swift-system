@@ -22,20 +22,171 @@
 
 ## Motivation
 
-> TODO (prose): why adopters need `sendmsg`/`recvmsg` and control messages today, and what each one reimplements per platform. Show a before/after for at least one of the candidates below, with links pinned to a commit hash.
+> TODO (prose): adopters need `sendmsg`/`recvmsg` and control messages for packet info, ECN, UDP segmentation offload and descriptor passing, and each one reimplements the `CMSG_*` arithmetic, the per-platform message types and widths, and Windows' `WSARecvMsg`/`WSASendMsg`. The examples below are real adopter code at pinned commits, each followed by the same code with this pitch.
 
-Candidate adopter code (verify and pin each link):
+### Reading control messages
 
-- swift-nio `ControlMessage.swift`: the `#if` choosing the received TOS message type per platform (`ControlMessage.swift:211-215`). It distinguishes Darwin only, so its FreeBSD path looks for `IP_TOS` where FreeBSD delivers `IP_RECVTOS`.
-- swift-nio `ControlMessage.swift`: sending TOS as a 4-byte `int` (`ControlMessage.swift:394-400`), which FreeBSD rejects with `EINVAL` (it requires one byte). The typed append picks the width per platform.
-- swift-nio C shims wrapping the `CMSG_*` macros on every platform, because Swift doesn't import function-like macros: `CNIODarwin.h:57-62`, `CNIOLinux.h:124-129`, `CNIOOpenBSD.h:74-79`, `CNIOWindows.h:100-107`.
-- swift-nio `CNIOLinux.h:81-99`: its own `mmsghdr` and `sendmmsg`/`recvmmsg` declarations (the SR-6772 workaround), because glibc hides them behind `__USE_GNU`.
-- swift-nio `CNIOLinux.h:101-104`: its own `in6_pktinfo`, hidden by glibc behind `__USE_GNU`.
-- swift-nio `CNIODarwin/shim.c:91-92` and `System.swift:549`: a C shim compiled in RFC 3542 mode (the `__APPLE_USE_RFC_3542` define in swift-nio's `Package.swift:186`) to get Darwin's `IPV6_PKTINFO` (46) and `IPV6_RECVPKTINFO` (61), which the Darwin module doesn't import.
-- swift-nio `BSDSocketAPIWindows.swift:168-173, 310-337, 367-398` (at `b440f7b`): looking up `WSARecvMsg` and `WSASendMsg` through `WSAIoctl` on every call, with a TODO to cache.
-- Descriptor passing (`SCM_RIGHTS`): privilege separation (a privileged process opens a file and passes it to a worker) and zero-downtime restarts (passing listening sockets to a new process), as the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s future directions describe.
+> TODO (prose): swift-nio parses received control messages by level and type, picks the received TOS message type per platform, and builds addresses from `in_pktinfo`/`in6_pktinfo` by hand. With this pitch, the typed decoders do the per-platform work: `explicitCongestionNotification` reads the TOS byte, the traffic class or Windows' ECN message, whatever type the platform delivers; `ipv4PacketInfo` on the buffer also combines FreeBSD's and OpenBSD's destination-address and interface messages, which have no `in_pktinfo`. NIO's version picks `IP_RECVTOS` on Darwin and `IP_TOS` elsewhere; FreeBSD delivers `IP_RECVTOS`, which the typed decoder handles.
 
-> TODO (prose): the descriptor-leak story ([spec §12.8](sockets-spec.md#128-per-platform-behavior)): on Darwin, a plain `recv` on a Unix-domain socket whose peer sent descriptors installs and leaks them; `receiveMessage` with a reserved ancillary buffer is the fix.
+[swift-nio's `ControlMessageParser`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/ControlMessage.swift#L199-L295):
+
+```swift
+/// Extract information from a collection of control messages.
+struct ControlMessageParser {
+    var ecnValue: NIOExplicitCongestionNotificationState = .transportNotCapable  // Default
+    var packetInfo: NIOPacketInfo? = nil
+    var segmentSize: Int? = nil
+
+    init(parsing controlMessagesReceived: UnsafeControlMessageCollection) {
+        for controlMessage in controlMessagesReceived {
+            self.receiveMessage(controlMessage)
+        }
+    }
+
+    #if canImport(Darwin)
+    private static let ipv4TosType = IP_RECVTOS
+    #else
+    private static let ipv4TosType = IP_TOS  // Linux
+    #endif
+
+    static func _readCInt(data: UnsafeRawBufferPointer) -> CInt {
+        assert(data.count == MemoryLayout<CInt>.size)
+        precondition(data.count >= MemoryLayout<CInt>.size)
+        var readValue = CInt(0)
+        withUnsafeMutableBytes(of: &readValue) { valuePtr in
+            valuePtr.copyMemory(from: data)
+        }
+        return readValue
+    }
+
+    private mutating func receiveMessage(_ controlMessage: UnsafeControlMessage) {
+        if controlMessage.level == _IPPROTO_IP {
+            self.receiveIPv4Message(controlMessage)
+        } else if controlMessage.level == _IPPROTO_IPV6 {
+            self.receiveIPv6Message(controlMessage)
+        } else if controlMessage.level == Posix.SOL_UDP {
+            self.receiveUDPMessage(controlMessage)
+        }
+    }
+
+    private mutating func receiveIPv4Message(_ controlMessage: UnsafeControlMessage) {
+        if controlMessage.type == ControlMessageParser.ipv4TosType {
+            if let data = controlMessage.data {
+                assert(data.count == 1)
+                precondition(data.count >= 1)
+                let readValue = CInt(data[0])
+                self.ecnValue = .init(receivedValue: readValue)
+            }
+        } else if controlMessage.type == Posix.IP_PKTINFO {
+            #if !os(OpenBSD)
+            if let data = controlMessage.data {
+                let info = data.load(as: in_pktinfo.self)
+                var addr = sockaddr_in()
+                addr.sin_family = sa_family_t(NIOBSDSocket.AddressFamily.inet.rawValue)
+                addr.sin_port = in_port_t(0)
+                addr.sin_addr = info.ipi_addr
+                self.packetInfo = NIOPacketInfo(
+                    destinationAddress: SocketAddress(addr, host: ""),
+                    interfaceIndex: Int(info.ipi_ifindex)
+                )
+            }
+            #endif
+        }
+    }
+
+    private mutating func receiveIPv6Message(_ controlMessage: UnsafeControlMessage) {
+        if controlMessage.type == IPV6_TCLASS {
+            if let data = controlMessage.data {
+                let readValue = ControlMessageParser._readCInt(data: data)
+                self.ecnValue = .init(receivedValue: readValue)
+            }
+        } else if controlMessage.type == Posix.IPV6_PKTINFO {
+            if let data = controlMessage.data {
+                let info = data.load(as: in6_pktinfo.self)
+                var addr = sockaddr_in6()
+                addr.sin6_family = sa_family_t(NIOBSDSocket.AddressFamily.inet6.rawValue)
+                addr.sin6_port = in_port_t(0)
+                addr.sin6_flowinfo = 0
+                addr.sin6_addr = info.ipi6_addr
+                addr.sin6_scope_id = 0
+                self.packetInfo = NIOPacketInfo(
+                    destinationAddress: SocketAddress(addr, host: ""),
+                    interfaceIndex: Int(info.ipi6_ifindex)
+                )
+            }
+        }
+    }
+
+    private mutating func receiveUDPMessage(_ controlMessage: UnsafeControlMessage) {
+        #if os(Linux)
+        if controlMessage.type == .init(NIOBSDSocket.Option.udp_gro.rawValue) {
+            if let data = controlMessage.data {
+                let readValue = ControlMessageParser._readCInt(data: data)
+                self.segmentSize = Int(readValue)
+            }
+        }
+        #endif
+    }
+}
+```
+
+With this proposal:
+
+```swift
+/// Extract information from a collection of control messages.
+struct ControlMessageParser {
+    var ecnValue: NIOExplicitCongestionNotificationState = .transportNotCapable  // Default
+    var packetInfo: NIOPacketInfo? = nil
+    var segmentSize: Int? = nil
+
+    init(parsing received: SocketDescriptor.AncillaryMessageBuffer) {
+        for message in received {
+            if let ecn = message.explicitCongestionNotification {
+                self.ecnValue = .init(ecn)
+            } else if let info = message.ipv6PacketInfo {
+                let address = SystemPackage.SocketAddress.IPv6(address: info.address, port: 0)
+                self.packetInfo = NIOPacketInfo(
+                    destinationAddress: SocketAddress(address.rawValue, host: ""),
+                    interfaceIndex: Int(info.interfaceIndex.rawValue)
+                )
+            } else if let size = message.udpReceivedSegmentSize {
+                self.segmentSize = size
+            }
+        }
+        if let info = received.ipv4PacketInfo {
+            let address = SystemPackage.SocketAddress.IPv4(address: info.destination, port: 0)
+            self.packetInfo = NIOPacketInfo(
+                destinationAddress: SocketAddress(address.rawValue, host: ""),
+                interfaceIndex: Int(info.interfaceIndex.rawValue)
+            )
+        }
+    }
+}
+
+extension NIOExplicitCongestionNotificationState {
+    init(_ ecn: SocketDescriptor.ExplicitCongestionNotification) {
+        switch ecn {
+        case .capable1: self = .transportCapableFlag1
+        case .capable0: self = .transportCapableFlag0
+        case .congestionExperienced: self = .congestionExperienced
+        default: self = .transportNotCapable
+        }
+    }
+}
+```
+
+> TODO (prose): NIO's own `SocketAddress` shadows System's inside NIO, hence the module name. The `ECN_*` constants, `_readCInt` and the `#if os(Linux)` for UDP GRO go away; `udpReceivedSegmentSize` is `nil` where the platform has no such message.
+
+### More candidates
+
+> TODO (prose): pick from these if a section needs another example.
+> - swift-nio sends the TOS byte as a 4-byte `int` ([`ControlMessage.swift:394-400`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/ControlMessage.swift#L394-L400)); FreeBSD accepts only one byte there, and `appendTypeOfService(_:)` picks the width per platform.
+> - swift-nio wraps the `CMSG_*` macros in C on every platform, because Swift doesn't import function-like macros: [`CNIODarwin.h:57-62`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIODarwin/include/CNIODarwin.h#L57-L62), [`CNIOLinux.h:124-129`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L124-L129), [`CNIOOpenBSD.h:74-79`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOOpenBSD/include/CNIOOpenBSD.h#L74-L79), [`CNIOWindows.h:100-107`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOWindows/include/CNIOWindows.h#L100-L107).
+> - swift-nio declares its own `mmsghdr`, `sendmmsg`/`recvmmsg` ([`CNIOLinux.h:81-99`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L81-L99)) and `in6_pktinfo` ([`:101-104`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L101-L104)), because glibc hides them behind `__USE_GNU`.
+> - swift-nio compiles its Darwin shim in RFC 3542 mode (the `__APPLE_USE_RFC_3542` define in [`Package.swift:186`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Package.swift#L186)) to get Darwin's IPv6 packet-info values ([`shim.c:91-92`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIODarwin/shim.c#L91-L92)).
+> - On Windows, swift-nio looks up `WSARecvMsg` and `WSASendMsg` through `WSAIoctl` on every call, with a TODO to cache them ([`BSDSocketAPIWindows.swift:168-173`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L168-L173), [`310-337`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L310-L337), [`367-398`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L367-L398)); System caches the pointer once.
+> - Descriptor passing (`SCM_RIGHTS`): privilege separation (a privileged process opens a file and passes it to a worker) and zero-downtime restarts (passing listening sockets to a new process), as the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s future directions describe.
+> - The descriptor-leak story ([spec §12.8](sockets-spec.md#128-per-platform-behavior)): on Darwin, a plain `recv` on a Unix-domain socket whose peer sent descriptors installs and leaks them; `receiveMessage` with a reserved ancillary buffer is the fix.
 
 ## Proposed solution
 
