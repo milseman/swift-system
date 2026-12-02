@@ -18,7 +18,7 @@
   * Adds `SocketError`: `Errno` on Unix, `Win32.SocketError` on Windows.
   * Adds option levels (`OptionLevel`) and one option-name type per level: `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption`, `MPTCPOption`.
   * Adds the members later pitches need: `MessageFlags.waitForOne`, the message option names (`IPOption.receiveDestinationAddress`, `.receiveInterface`, `.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification`), and the seven Windows lookup error names.
-  * Removes `ProtocolID.mptcp` on Android: no Android kernel enables MPTCP.
+  * Removes `ProtocolID.mptcp` on Android: no Android GKI kernel enables MPTCP.
   * Makes `MessageFlags.endOfRecord` Unix-only, `MessageFlags.noSignal` a member with no effect on Windows, and `MessageFlags.doNotRoute` available on Windows.
   * Makes `OpenOptions.closeOnExec` available on Windows, mapped to `WSA_FLAG_NO_HANDLE_INHERIT`.
   * Notes minimum versions and kernel modules: `vsock` and `noSignal` need macOS 11 on Darwin; `keyManagement` needs a kernel module on FreeBSD and Linux; `receivedDescriptorsCloseOnFork` and `closeOnFork` need FreeBSD 15.0 or OpenBSD 7.8.
@@ -45,13 +45,13 @@ The full API spec, [sockets-spec.md](sockets-spec.md), is the source of truth fo
 
 We propose adding support for socket programming to Swift System, allowing systems-level Swift programs to create, configure, and communicate over network and local sockets on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
 
-This proposal is the first step: `SocketDescriptor`, nested types for the constants that socket calls take, option levels and option names, and `SocketError`. This revision (v2) adds Windows and the option names.
+This proposal is the first step: `SocketDescriptor`, nested types for the constants that socket calls take, option levels and option names, and `SocketError`. This revision (v2) adds Windows, option levels and names, `SocketError`, and the members that later proposals in the series need.
 
 Later proposals in this series cover addresses and name resolution, socket operations, messages, and socket options (see **The sockets series**).
 
 ## Motivation
 
-Socket programming is essential for building networked applications, servers, and systems software. Currently, this functionality is accessed through imported C APIs, which are error-prone and unwieldy, and which are spelled differently in each C library, so cross-platform code repeats itself once per platform.
+Socket programming is essential for building networked applications, servers, and systems software. Currently, this functionality is accessed through imported C APIs, which are error-prone and unwieldy, and which each C library module imports differently, so cross-platform code repeats itself once per platform.
 
 ### More portable constant spellings
 
@@ -131,7 +131,7 @@ And once the operations in [SYS-0021](0021-socket-operations.md) take these type
 
 ### Option names that differ per platform
 
-Some option names aren't imported into Swift at all, or are spelled differently on each platform, so adopters write C shims to get them. On Darwin, `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` are defined only when `__APPLE_USE_RFC_3542` is set, so the Darwin module doesn't import them. This proposal supplies those values itself.
+Some option names aren't imported into Swift at all, or are spelled differently on each platform, so adopters write C shims to get them. This proposal supplies those values itself.
 
 [swift-nio picks the packet-info option per platform](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L544-L567), through three C shim modules:
 
@@ -207,7 +207,7 @@ extension NIOBSDSocket.Option {
 
 ### Windows
 
-The first version of this pitch left Windows out. [Forum feedback](https://forums.swift.org/t/pitch-socketdescriptor/90148) asked for Windows in the first pitch, because mapping Winsock's types was a major source of friction for swift-nio on Windows. Today, even NIO's shutdown constants have separate Unix and Windows paths, and its shared definitions trap on Windows.
+The first version of this pitch left Windows out. [Forum feedback](https://forums.swift.org/t/pitch-socketdescriptor/90148) asked for Windows in the first pitch, because mapping Winsock's types was a major source of friction for swift-nio on Windows. Today, even NIO's shutdown constants have separate Unix and Windows paths.
 
 [swift-nio defines the shutdown constants](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L456-L512) once per C library, with stubs that trap on Windows (excerpt; `@usableFromInline` and `UIO_MAXIOV` lines omitted):
 
@@ -1432,8 +1432,6 @@ Windows ships in this proposal alongside Unix. Winsock follows BSD sockets close
 
 This proposal is additive and source-compatible with existing code. It adds two top-level names, `SocketDescriptor` and `SocketError`; the other types are nested in `SocketDescriptor` or in `Win32`.
 
-For anyone who adopted v1's draft: `ProtocolID.mptcp` is no longer available on Android.
-
 ## ABI compatibility
 
 This proposal is additive and ABI-compatible with existing code.
@@ -1505,7 +1503,7 @@ Some alternative names for `OpenOptions` could be: `SocketFlags`, `CreationOptio
 
 `datagram` and `raw` are connectionless, so the name `ConnectionType` fits only some of its members. C and POSIX call this argument the socket *type*, and the GNU C Library manual calls it the *communication style*. Alternatives include `Style`, `Semantics` and `Kind`; `SocketType` would repeat `Socket` inside `SocketDescriptor`. This proposal keeps `ConnectionType`, the name used by earlier drafts of this API.
 
-`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it's the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name, and we keep it. Following the posted `doNotRoute`, the January draft's `SocketOption.dontRoute` becomes `doNotRoute`, and `IPOption.dontFragment` becomes `doNotFragment`; `UDPOption.segment` becomes `segmentSize`, naming the value's role. The January draft's `MessageFlags.none` is dropped in favor of `[]`, following released System.
+`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it's the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name, and we keep it. The January draft's `SocketOption.dontRoute` becomes `doNotRoute`, matching the posted `MessageFlags.doNotRoute`. The January draft's `MessageFlags.none` is dropped in favor of `[]`, following released System.
 
 ### `OpenOptions` unavailable on Darwin
 
@@ -1553,7 +1551,7 @@ OpenBSD and Windows document `MSG_DONTROUTE` and `SO_DONTROUTE`, respectively, a
 
 ### `ProtocolID.mptcp` on Android
 
-Android's headers define `IPPROTO_MPTCP`, but no Android kernel enables MPTCP, and it can't be a vendor module, so `ProtocolID.mptcp` is unavailable on Android.
+Android's headers define `IPPROTO_MPTCP`, but no Android GKI kernel enables MPTCP, and it can't be a vendor module, so `ProtocolID.mptcp` is unavailable on Android.
 
 ### Windows errors as `Errno`
 
@@ -1562,10 +1560,6 @@ We considered having socket calls throw `Errno` on Windows too. That conversion 
 ### Naming every Winsock code
 
 `Win32.SocketError` names the codes that share a BSD name, plus the startup and lookup codes; other Windows-only codes stay unnamed and are reachable through `rawValue`. `WSAECANCELLED` has no BSD counterpart, so it doesn't take the name `canceled`.
-
-### Importing the Winsock submodule
-
-System imports `WinSDK` rather than its Winsock submodule, whose path differs between Swift 6.1 to 6.3 and main; importing `WinSDK` builds with both.
 
 ### Value-preserving conversions between `Win32.SocketError` and `Win32Error`
 
@@ -1587,7 +1581,7 @@ We considered a top-level `Win32SocketError`, like the Win32 proposal's top-leve
 
 Winsock must be started with `WSAStartup` before any other Winsock call. We propose that System start it itself, lazily, on the first call that touches Winsock, once per process, and never clean it up. This follows Rust's standard library (`library/std/src/sys/pal/windows/winsock.rs`: `call_once_force`; cleanup is a no-op, because "exiting the process will cause the OS to clean everything for us, which is faster"), Go (`src/internal/poll/fd_windows.go`: `InitWSA = sync.OnceFunc`, "to avoid loading ws2_32.dll when net is not used"), Chromium (`net/base/winsock_init.cc`, which never cleans up, because "Worker pool threads that use the Windows Sockets API may still be running at shutdown") and swift-corelibs-foundation (`CFSocket.c`: lazy, once).
 
-swift-nio instead starts Winsock at load time, from a C runtime initializer (`Sources/CNIOWindows/WSAStartup.c`, `.CRT$XCU`), and exits the process if startup fails. But Microsoft's `WSAStartup` page says it "should not be called from the DllMain function in a application DLL. This can potentially cause deadlocks", and a DLL's C runtime initializers run inside `DllMain`.
+swift-nio instead starts Winsock at load time, from a C runtime initializer (`Sources/CNIOWindows/WSAStartup.c`, `.CRT$XCU`). But Microsoft's `WSAStartup` page says it "should not be called from the DllMain function in a application DLL. This can potentially cause deadlocks", and a DLL's C runtime initializers run inside `DllMain`.
 
 Leaving it to the caller, as in C, means every adopter must remember, and forgetting gives `WSANOTINITIALISED`. Calling `WSACleanup`, for example at exit, buys nothing: process exit cleans up, and threads may still be using sockets at shutdown (Chromium's reason). An explicit opt-in call, for example to surface a startup failure early, could be added later.
 

@@ -28,7 +28,7 @@ Getting and setting options means `setsockopt`/`getsockopt` with a `void *` and 
 
 ### Timeouts
 
-BlueSocket converts milliseconds to a `timeval` by hand, with a `#if` for the width of `tv_usec`, and this code doesn't build on Windows, where the option takes a `DWORD` of milliseconds. swift-nio works around the 32-bit glibc timeout values Swift can't import ([`BSDSocketAPI.swift:123-135`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L123-L135)) and swift-corelibs-foundation passes a `timeval` on every platform including Windows ([`CFSocket.c:2342`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L2342)).
+BlueSocket converts milliseconds to a `timeval` by hand, with a `#if` for the width of `tv_usec`; Windows would need yet another path, since there the option takes a `DWORD` of milliseconds. swift-nio works around the 32-bit glibc timeout values Swift can't import ([`BSDSocketAPI.swift:123-135`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L123-L135)).
 
 [BlueSocket's `setReadTimeout(value:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L3360-L3392):
 
@@ -165,7 +165,7 @@ return UnixDomainSocketCredentials(
 )
 ```
 
-`peerCredentials()` is one call on Darwin, Linux, FreeBSD and OpenBSD, and does the platform's checks for "no credentials". NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
+`peerCredentials()` is one call on Darwin, Linux, FreeBSD and OpenBSD. NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
 
 > TODO (prose): whether `peerCredentials()` returns an optional for "no credentials" is still open; `try?` reads the same either way.
 
@@ -296,7 +296,7 @@ extension SocketDescriptor {
 }
 ```
 
-System keeps an internal table of each option's C value kind and width per platform, and the integer forms convert to that width: C `int`, or 1 byte for OpenBSD's `IP_MULTICAST_TTL` and `IP_MULTICAST_LOOP`. Giving a number to an option known not to be an integer traps, in all builds, as does a value that doesn't fit. Names made with `init(rawValue:)` aren't in the table, so they're sent as C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads. A future safe generic getter would take the label `loading:`.
+System keeps an internal table of each option's C type and width on each platform, and the integer forms convert to that width. Giving a number to an option known not to be an integer traps, in all builds, as does a value that doesn't fit. Names made with `init(rawValue:)` aren't in the table, so they're sent as C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
 
 `LocalOption` and `MPTCPOption` get no per-level calls: their options are get-only structs, so callers use the raw form (or `peerCredentials()`).
 
@@ -478,7 +478,7 @@ Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux) and `DWORD`
 
 `pendingError()` is a method, because reading `SO_ERROR` clears it; 0 is `nil`.
 
-IPv6 multicast uses `ipv6_mreq`, which takes an interface index everywhere. IPv4 joins by index use `MCAST_JOIN_GROUP` where it exists (Darwin, Linux, Android, FreeBSD), `ip_mreqn` on OpenBSD, and on Windows `ip_mreq` with the index written as 0.0.0.x (Darwin silently drops an `ip_mreqn` index); joins by address use `ip_mreq`, which every platform accepts. The IPv4 index setter uses `ip_mreqn` (Linux, FreeBSD, OpenBSD), `IP_MULTICAST_IFINDEX` (Darwin) or a `DWORD` index (Windows); the getter returns an address, because Linux reports only an address. OpenBSD takes a 1-byte TTL and loop; Windows takes a `DWORD`.
+Multicast joins by interface index or by interface address work on every platform; System uses whichever C form each platform accepts. The IPv4 interface getter returns an address.
 
 > TODO (prose): the shape of the IPv4 multicast interface getter (Windows reports an index; Linux reports 0.0.0.0 after the index setter) is still open.
 
@@ -634,6 +634,6 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 |---|---|---|---|---|---|---|---|
 | `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
 
-Some option-name rules affect these calls. On Linux, `sendLowWaterMark` is get-only and always 1. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value. System supplies Darwin's `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` values itself, and hard-codes `SO_RCVTIMEO`, `SO_SNDTIMEO` and `SO_TIMESTAMP` on 32-bit Linux and Android, where Swift can't import them.
+Some option-name rules affect these calls. On Linux, `sendLowWaterMark` is get-only and always 1. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value. Where Swift can't import an option's value, System supplies it.
 
 The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s doc comments carried platform details, which this proposal drops (doc comments describe System's interface). Some were also wrong: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.

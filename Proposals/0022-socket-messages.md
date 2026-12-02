@@ -18,7 +18,7 @@
 
 ## Introduction
 
-This proposal is the fourth in the sockets series. It adds `sendmsg` and `recvmsg`, as `sendMessage` and `receiveMessage`; vectored I/O; ancillary data, as an owning buffer and an unsafe view; descriptor passing; batch send and receive where the OS has them; and typed control messages for packet info, ECN, TOS and traffic class, timestamps and UDP segmentation offload. On Windows, these ship for datagram and raw sockets.
+This proposal is the fourth in the sockets series. It adds `sendmsg` and `recvmsg`, as `sendMessage` and `receiveMessage`; vectored I/O; ancillary data, as an owning buffer and an unsafe view; descriptor passing; batch send and receive where the OS has them; and typed control messages for packet info, ECN, TOS and traffic class, timestamps and UDP segmentation offload. On Windows, `sendMessage` and `receiveMessage` work on datagram and raw sockets, and there's no descriptor passing or batch call.
 
 ## Motivation
 
@@ -175,7 +175,7 @@ extension NIOExplicitCongestionNotificationState {
 }
 ```
 
-With this proposal, the typed decoders do the per-platform work. `explicitCongestionNotification` reads the TOS byte, the traffic class or Windows' ECN message, whichever the platform delivers. `ipv4PacketInfo` on the buffer also combines the destination-address and interface messages that FreeBSD and OpenBSD deliver instead of `in_pktinfo`. (NIO's version picks `IP_RECVTOS` on Darwin and `IP_TOS` elsewhere, while FreeBSD delivers `IP_RECVTOS`; the typed decoder handles both.) The `ECN_*` constants, `_readCInt` and the `#if os(Linux)` for UDP GRO go away; `udpReceivedSegmentSize` is `nil` where the platform has no such message. NIO's own `SocketAddress` shadows System's inside NIO, hence the module name.
+With this proposal, the typed decoders do the per-platform work. `explicitCongestionNotification` reads the TOS byte, the traffic class or Windows' ECN message, whichever the platform delivers. `ipv4PacketInfo` on the buffer also combines the destination-address and interface messages that FreeBSD and OpenBSD deliver instead of `in_pktinfo`. The `ECN_*` constants, `_readCInt` and the `#if os(Linux)` for UDP GRO go away; `udpReceivedSegmentSize` is `nil` where the platform has no such message. NIO's own `SocketAddress` shadows System's inside NIO, hence the module name.
 
 ### More candidates
 
@@ -522,7 +522,7 @@ extension SocketDescriptor {
 }
 ```
 
-A message type is a (level, type) pair rather than one `CInt`, because type numbers collide across levels: on Linux, `SCM_RIGHTS` and `IP_TOS` are both 1. One member can map to a different C constant on each platform. Darwin's IPv6 packet info is the RFC 3542 value 46, which System supplies itself.
+A message type is a (level, type) pair rather than one `CInt`, because type numbers collide across levels: on Linux, `SCM_RIGHTS` and `IP_TOS` are both 1. One member can map to a different C constant on each platform. Where the C library doesn't export a value, System supplies it.
 
 ### `AncillaryMessageBuffer`
 
@@ -631,7 +631,7 @@ extension SocketDescriptor {
 }
 ```
 
-The buffer's storage is word-aligned for `cmsghdr`. A receive makes the buffer unique with fresh storage, passes its real capacity to the kernel, clamps `byteCount` to the capacity (0 after an error), and `Message.bytes` borrows from the buffer. `==` compares `byteCount`, the bytes in `0..<byteCount` and whether the buffer was filled by a peek, not capacity. `isTruncated` reports only a partial copy, which Darwin and OpenBSD make; Linux and FreeBSD never set it, so the portable test is `.controlTruncated` on the `ReceivedMessage`.
+The buffer's storage is aligned for `cmsghdr`. Each receive fills fresh storage, so copies of a buffer are unaffected, and `byteCount` never exceeds the capacity (it's 0 after an error). `==` compares `byteCount`, the bytes in `0..<byteCount` and whether the buffer was filled by a peek, not capacity. `isTruncated` reports only a partial copy, which Darwin and OpenBSD make; Linux and FreeBSD never set it, so the portable test is `.controlTruncated` on the `ReceivedMessage`.
 
 ### `UnsafeAncillaryMessages`
 
@@ -980,7 +980,7 @@ extension CInterop.MMsgHdr {
 #endif
 ```
 
-`MMsgHdr` is System's own struct, because glibc hides `struct mmsghdr` behind `__USE_GNU`; its `msg_len` type differs per platform. The Swift-named members let callers that build headers by hand (swift-nio, under `MemberImportVisibility`) drop the C import; pointer-typed members are `@unsafe`. System doesn't redeclare `init()` on a C struct, which would be ambiguous in files that also import the C module.
+`MMsgHdr` is System's own struct, because the C library doesn't always export `struct mmsghdr`; its `msg_len` type differs per platform. The Swift-named members let callers that build headers by hand (swift-nio, under `MemberImportVisibility`) drop the C import; pointer-typed members are `@unsafe`. System doesn't redeclare `init()` on a C struct, which would be ambiguous in files that also import the C module.
 
 ### Additions to SYS-0019's types
 

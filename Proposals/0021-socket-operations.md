@@ -22,7 +22,7 @@ This proposal is the third in the sockets series, after [SYS-0019](0019-socket-d
 
 ## Motivation
 
-Every adopter writes these calls once per C library, plus a Windows path, and each platform-specific step, such as atomic non-blocking creation, SIGPIPE suppression, `EINTR` loops and Windows' `ioctlsocket`, is reimplemented in each package.
+Adopters write these calls once per C library, plus a Windows path, and each platform-specific step, such as atomic non-blocking creation, SIGPIPE suppression, `EINTR` loops and Windows' `ioctlsocket`, is reimplemented in each package.
 
 ### Non-blocking accept
 
@@ -83,11 +83,11 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
 }
 ```
 
-With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. NIO's `accept4` path is Linux-only; Android, FreeBSD and OpenBSD have `accept4` too, and System uses it wherever it exists. NIO's `makeSocket` has the same shape, and becomes `SocketDescriptor.open(_:_:protocol:nonBlocking:)`.
+With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape, and becomes `SocketDescriptor.open(_:_:protocol:nonBlocking:)`.
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every surveyed adopter opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox each do it their own way.
+On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every surveyed adopter opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox each do it their own way.
 
 > TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
 
@@ -172,7 +172,7 @@ return sent
 
 ## Proposed solution
 
-We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and every operation that takes or returns an address also has an overload taking a C `sockaddr` pointer. Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`.
+We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`.
 
 Socket options are in [SYS-0023](0023-socket-options.md).
 
@@ -256,7 +256,9 @@ extension SocketDescriptor {
 
 `bind` takes `retryOnInterrupt`, because `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`. `listen` clamps the backlog to a `CInt`, and every kernel caps it at its own maximum.
 
-`connect` has no `retryOnInterrupt`: an interrupted connect keeps going asynchronously, and a second `connect` gets a different result on each platform (see the table below). To finish an interrupted or non-blocking connect, wait for the socket to become writable, then read the pending error with [SYS-0023](0023-socket-options.md)'s `pendingError()`.
+`connect` has no `retryOnInterrupt`. An interrupted connect keeps going asynchronously, and a second `connect` gets a different result on each platform (see the table below).
+
+An interrupted or non-blocking connect finishes when the socket becomes writable; on Windows, a failure shows in the exception set instead. [SYS-0023](0023-socket-options.md)'s `pendingError()` then reports the result.
 
 `accept(options:)` exists wherever the OS has `accept4`, as `duplicate(as:options:)` exists wherever it has `dup3`.
 
@@ -330,11 +332,11 @@ extension SocketDescriptor {
 }
 ```
 
-`receive(into:)` requires the span to have free capacity, because a receive of 0 bytes reads as end of stream (and discards a datagram). The span advances by the returned count, up to its free capacity. The returned count is the kernel's: with Linux's `MSG_TRUNC` passed in, it's the datagram's full length. On Windows, a datagram larger than the buffer throws `.messageTooLong`, and the span doesn't advance.
+`receive(into:)` requires the span to have free capacity, because a receive of 0 bytes reads as end of stream (and discards a datagram). The span advances by the returned count, up to its free capacity. The returned count is the kernel's, and with some flags it can be larger than the span's free capacity. On Windows, a datagram larger than the buffer throws `.messageTooLong`, and the span doesn't advance.
 
 On a non-blocking socket, a call that would block throws `.wouldBlock` (`.nowInProgress` for `connect` on Unix), as `FileDescriptor.read` does.
 
-On Darwin, a plain `receive` on a Unix-domain socket whose peer passes descriptors installs them and leaks them; to receive descriptors, use [SYS-0022](0022-socket-messages.md)'s `receiveMessage`. Entries that take spans carry the standard library's span availability.
+On Darwin, a plain `receive` on a Unix-domain socket whose peer passes descriptors installs them and leaks them; to receive descriptors, use [SYS-0022](0022-socket-messages.md)'s `receiveMessage`.
 
 ### Local and peer address
 
@@ -586,7 +588,7 @@ This proposal is additive and ABI-compatible with existing code; all API is `@_a
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlocking()` and the Windows queries), so cross-platform code guards those uses with `#if`. Entries that take spans carry the standard library's span availability.
+Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlocking()` and the Windows queries), so cross-platform code guards those uses with `#if`.
 
 ## Future directions
 
