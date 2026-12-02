@@ -528,7 +528,7 @@ extension SocketAddress {
 Notes:
 
 - **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
-- **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix. `IPv6` and `IPv6.Address` don't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` doesn't declare it either.
+- **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix, so they work with [SYS-0022](0022-socket-messages.md)'s `unsafeValue(as:)` and `appendMessage(_:value:)`. `IPv6` and `IPv6.Address` don't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` doesn't declare it either.
 - **`rawValue`** follows `Stat`: public, mutable, not validated.
 - **Ports** are in host byte order everywhere.
 - **Equality:** `IPv4` compares family, port and address, ignoring `sin_zero` and `sin_len`. `IPv6` is strict: family, port, the whole `sin6_flowinfo`, address and scope ID. The host `Address` types compare their bits. swift-nio uses the same semantics.
