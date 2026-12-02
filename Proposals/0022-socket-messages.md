@@ -708,7 +708,7 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 }
 ```
 
-> TODO (prose): decoder and append caveats that the doc comments must carry (see **Documented hazards and platform facts** below); `IPv4PacketInfo.destination` is named for its role; both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do (without one, `appendIPv6PacketInfo` couldn't be called outside System); `ExplicitCongestionNotification` is IPv4 and IPv6 alike. [spec §12.5](sockets-spec.md#125-typed-ancillary-messages-layer-2).
+> TODO (prose): the descriptor footguns the doc comments note (see **Descriptor footguns and platform facts** in the Appendix); `IPv4PacketInfo.destination` is named for its role; both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do (without one, `appendIPv6PacketInfo` couldn't be called outside System); `ExplicitCongestionNotification` is IPv4 and IPv6 alike. [spec §12.5](sockets-spec.md#125-typed-ancillary-messages-layer-2).
 
 ### Batches
 
@@ -849,93 +849,7 @@ Declared in [SYS-0019](0019-socket-descriptor.md) v2: `MessageFlags.waitForOne` 
 
 ### Platform availability
 
-| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| Messages | yes | yes | yes | yes | yes | yes | `sendMessage`/`receiveMessage` on datagram and raw sockets only; vectored I/O on any socket; no descriptor passing or batches |
-
-Per member:
-
-| Member | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| `sendMessage`, `receiveMessage` | yes | yes | yes | yes | yes | yes | datagram and raw only |
-| `send(buffers:)`, `receive(intoBuffers:)` | yes | yes | yes | yes | yes | yes | yes |
-| `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages`, `ReceivedMessage` | yes | yes | yes | yes | yes | yes | yes |
-| `sendMessages`, `receiveMessages`, `CInterop.MMsgHdr` | no | yes | yes | yes | yes (11.0+) | yes (7.2+) | no |
-| `rights`, `append(descriptors:)`, `descriptors`, `closeReceivedDescriptors()` | yes | yes | yes | yes | yes | yes | no |
-| `ipv4PacketInfo` (message) | yes | yes | yes | yes | no | no | yes |
-| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | yes | no | no | no | yes | yes | no |
-| `ipv4PacketInfo` (buffer), `appendIPv4SourceAddress` | yes | yes | yes | yes | yes | yes | yes |
-| `ipv6PacketInfo`, `appendIPv6PacketInfo` | yes | yes | yes | yes | yes | yes | yes |
-| `typeOfService` | yes | yes | yes | yes | yes | no | yes |
-| `appendTypeOfService` | yes | yes | yes | yes | yes | no | no |
-| `trafficClass` | yes | yes | yes | yes | yes | yes | yes |
-| `appendTrafficClass` | yes | yes | yes | yes | yes | yes | no |
-| `explicitCongestionNotification`, `appendExplicitCongestionNotification` | yes | yes | yes | yes | yes | IPv6 only | yes |
-| `rawTimestamp` | yes | yes | yes | yes | yes | yes | no |
-| `appendUDPSegmentSize` | no | yes | yes | yes | no | no | no |
-| `udpReceivedSegmentSize` | no | yes | yes | yes | no | no | yes |
-| `MessageFlags.waitForOne` | no | yes | yes | yes | yes | yes | no |
-
-`AncillaryMessageType` members and their C constants:
-
-| Member | Level | Darwin | Linux, Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|
-| `rights` | socket | `SCM_RIGHTS` | `SCM_RIGHTS` | `SCM_RIGHTS` | `SCM_RIGHTS` | no |
-| `timestamp` | socket | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | no |
-| `timestampNanoseconds` | socket | no | `SCM_TIMESTAMPNS` | no | no | no |
-| `ipv4PacketInfo` | ip | `IP_RECVPKTINFO` | `IP_PKTINFO` | no | no | `IP_PKTINFO` |
-| `ipv4TypeOfService` (send) | ip | `IP_TOS` | `IP_TOS` | `IP_TOS` | no | no |
-| `ipv4ReceivedTypeOfService` | ip | `IP_RECVTOS` | `IP_TOS` | `IP_RECVTOS` | no | `IP_TOS` |
-| `ipv4ReceivedDestinationAddress` | ip | `IP_RECVDSTADDR` | no | `IP_RECVDSTADDR` | `IP_RECVDSTADDR` | no |
-| `ipv4SourceAddress` (send) | ip | no | no | `IP_SENDSRCADDR` | `IP_SENDSRCADDR` | no |
-| `ipv4ReceivedInterface` | ip | `IP_RECVIF` | no | `IP_RECVIF` | `IP_RECVIF` | no |
-| `ipv4ExplicitCongestionNotification` | ip | no | no | no | no | `IP_ECN` |
-| `ipv6PacketInfo` | ipv6 | 46 (RFC 3542 value) | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` |
-| `ipv6TrafficClass` | ipv6 | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` |
-| `ipv6ExplicitCongestionNotification` | ipv6 | no | no | no | no | `IPV6_ECN` |
-| `udpSegmentSize` (send) | udp | no | `UDP_SEGMENT` | no | no | no |
-| `udpReceivedSegmentSize` | udp | no | `UDP_GRO` | no | no | `UDP_COALESCED_INFO` |
-
-Batch mechanisms:
-
-| Platform | Mechanism |
-|---|---|
-| Linux, Android | system calls; `sendmmsg` clamps the count to 1024, `recvmmsg` doesn't; bionic has them at every supported API level |
-| musl | on 64-bit, `sendmmsg` loops over `sendmsg` and clamps to `IOV_MAX`; otherwise the system call |
-| FreeBSD 11.0+ | a libc loop over `sendmsg`/`recvmsg`; `msg_len` is `ssize_t` |
-| OpenBSD 7.2+ | system calls |
-| Darwin | unavailable: `sendmsg_x`/`recvmsg_x` are declared only in a private header |
-| Windows | unavailable: no such call |
-
-### Documented hazards and platform facts
-
-Descriptor passing:
-- **Darwin leaks descriptors on control truncation.** Every passed descriptor is installed in the receiver's table before the copy-out; descriptors that don't fit stay open with no number visible to the caller. A partially copied message keeps its full `cmsg_len`.
-- **Darwin leaks every passed descriptor on a receive with no control buffer**: plain `receive`/`recv`/`read`, `receive(intoBuffers:)`, `receiveMessage` without `ancillary:`, and `receiveMessage` with a zero-capacity ancillary buffer.
-- Linux installs only the descriptors that fit, releases the rest, sets `MSG_CTRUNC`, and rewrites `cmsg_len`. FreeBSD copies whole control messages while they fit and closes the rest. OpenBSD fails with `EMSGSIZE` and discards them.
-- On `.controlTruncated`, call `closeReceivedDescriptors()`; on Darwin that still can't reach descriptors that didn't fit. Reserve with `space(forDescriptorCount:)` for the most descriptors a peer may send.
-- **Darwin has no `MSG_CMSG_CLOEXEC`** (through macOS 26): received descriptors arrive without close-on-exec, a race with fork and exec. No workaround before the separate file-control effort.
-- **Peek with rights:** Darwin zeroes the payload; FreeBSD copies kernel pointers instead of descriptors; Linux duplicates real descriptors, which must be closed; OpenBSD omits the message. `descriptors` returns `nil` and `closeReceivedDescriptors()` skips rights messages after a Darwin or FreeBSD peek.
-- **One owner per descriptor.** Copies of a buffer share descriptor numbers; close through one copy only, and don't call `closeReceivedDescriptors()` after adopting numbers from `descriptors`.
-- **OpenBSD `AF_UNIX`** accepts exactly one control message, of type `SCM_RIGHTS`, per send; System doesn't merge rights messages, so pass every descriptor in one `append(descriptors:)` call.
-- Most descriptors in one message: Darwin 254, Linux 253, FreeBSD 254 (64-bit; more is `EMSGSIZE`).
-
-Layout and alignment:
-- **Alignment.** Darwin's `cmsghdr` is 12 bytes and payloads are only 4-byte aligned, so 8-byte payloads such as `timeval` need unaligned loads. `unsafeValue(as:)` and every typed decoder load unaligned, and header fields are read unaligned, so `UnsafeAncillaryMessages` accepts memory at any alignment.
-- The raw `ancillary:` pointer passed to the unsafe `receiveMessage` must be aligned for `CInterop.CMsgHdr` (precondition).
-- `cmsghdr` and `msghdr` field widths differ across platforms (`socklen_t` vs `size_t`; musl pads). System fills headers itself from a zeroed header and computes `CMSG_SPACE`/`CMSG_LEN` per platform; it never calls the C macros, which disagree at the edges (musl's `CMSG_NXTHDR`).
-- `iovec` and `WSABUF` differ in field order and length width, so the vectored forms take buffer pointers and convert; a Windows length over `UInt32.max` is a precondition failure.
-- Darwin rejects a non-NULL control buffer of length 0 with `EINVAL` and zero `iovec`s with `EMSGSIZE`; System avoids both.
-
-Typed messages:
-- TOS width on send: Darwin requires an `int` and silently ignores other lengths; FreeBSD requires one byte; Linux takes either; OpenBSD has no per-message IPv4 TOS.
-- Received TOS type: `IP_TOS` on Linux and Windows, `IP_RECVTOS` on Darwin and FreeBSD.
-- IPv4 `in_pktinfo` layout differs on Windows; FreeBSD and OpenBSD have no `in_pktinfo` and use `IP_RECVDSTADDR` plus `IP_RECVIF`.
-- `IP_RECVIF` payloads vary in length; `ipv4ReceivedInterfaceIndex` reads `sdl_index` directly.
-- glibc hides `in6_pktinfo` behind `__USE_GNU`; System declares a layout-equivalent internal struct.
-- Timestamps: Darwin rewrites `SCM_TIMESTAMP` into the caller's `timeval` layout; 32-bit Linux has two timestamp types of different widths; FreeBSD `SO_TS_CLOCK` can switch the clock, and the decoder returns `nil` for `SCM_MONOTONIC` and `SCM_BINTIME`.
-- `UDP_SEGMENT` must be exactly a 16-bit payload; `UDP_GRO` delivers an `int`.
-- Windows refuses the CE codepoint on send with `WSAEINVAL`.
+Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
@@ -1074,6 +988,98 @@ None.
 | `MMsgHdr.header`, `.length` | `msg_hdr`, `msg_len` | n/a |
 | `UnsafeMutableAncillaryMessages` | writes `cmsghdr` records (computed by System) | `WSACMSGHDR` records |
 | `MessageFlags.waitForOne` | `MSG_WAITFORONE` | n/a |
+
+### Platform availability
+
+| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| Messages | yes | yes | yes | yes | yes | yes | `sendMessage`/`receiveMessage` on datagram and raw sockets only; vectored I/O on any socket; no descriptor passing or batches |
+
+Per member:
+
+| Member | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| `sendMessage`, `receiveMessage` | yes | yes | yes | yes | yes | yes | datagram and raw only |
+| `send(buffers:)`, `receive(intoBuffers:)` | yes | yes | yes | yes | yes | yes | yes |
+| `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages`, `ReceivedMessage` | yes | yes | yes | yes | yes | yes | yes |
+| `sendMessages`, `receiveMessages`, `CInterop.MMsgHdr` | no | yes | yes | yes | yes (11.0+) | yes (7.2+) | no |
+| `rights`, `append(descriptors:)`, `descriptors`, `closeReceivedDescriptors()` | yes | yes | yes | yes | yes | yes | no |
+| `ipv4PacketInfo` (message) | yes | yes | yes | yes | no | no | yes |
+| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | yes | no | no | no | yes | yes | no |
+| `ipv4PacketInfo` (buffer), `appendIPv4SourceAddress` | yes | yes | yes | yes | yes | yes | yes |
+| `ipv6PacketInfo`, `appendIPv6PacketInfo` | yes | yes | yes | yes | yes | yes | yes |
+| `typeOfService` | yes | yes | yes | yes | yes | no | yes |
+| `appendTypeOfService` | yes | yes | yes | yes | yes | no | no |
+| `trafficClass` | yes | yes | yes | yes | yes | yes | yes |
+| `appendTrafficClass` | yes | yes | yes | yes | yes | yes | no |
+| `explicitCongestionNotification`, `appendExplicitCongestionNotification` | yes | yes | yes | yes | yes | IPv6 only | yes |
+| `rawTimestamp` | yes | yes | yes | yes | yes | yes | no |
+| `appendUDPSegmentSize` | no | yes | yes | yes | no | no | no |
+| `udpReceivedSegmentSize` | no | yes | yes | yes | no | no | yes |
+| `MessageFlags.waitForOne` | no | yes | yes | yes | yes | yes | no |
+
+`AncillaryMessageType` members and their C constants:
+
+| Member | Level | Darwin | Linux, Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|
+| `rights` | socket | `SCM_RIGHTS` | `SCM_RIGHTS` | `SCM_RIGHTS` | `SCM_RIGHTS` | no |
+| `timestamp` | socket | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | `SCM_TIMESTAMP` | no |
+| `timestampNanoseconds` | socket | no | `SCM_TIMESTAMPNS` | no | no | no |
+| `ipv4PacketInfo` | ip | `IP_RECVPKTINFO` | `IP_PKTINFO` | no | no | `IP_PKTINFO` |
+| `ipv4TypeOfService` (send) | ip | `IP_TOS` | `IP_TOS` | `IP_TOS` | no | no |
+| `ipv4ReceivedTypeOfService` | ip | `IP_RECVTOS` | `IP_TOS` | `IP_RECVTOS` | no | `IP_TOS` |
+| `ipv4ReceivedDestinationAddress` | ip | `IP_RECVDSTADDR` | no | `IP_RECVDSTADDR` | `IP_RECVDSTADDR` | no |
+| `ipv4SourceAddress` (send) | ip | no | no | `IP_SENDSRCADDR` | `IP_SENDSRCADDR` | no |
+| `ipv4ReceivedInterface` | ip | `IP_RECVIF` | no | `IP_RECVIF` | `IP_RECVIF` | no |
+| `ipv4ExplicitCongestionNotification` | ip | no | no | no | no | `IP_ECN` |
+| `ipv6PacketInfo` | ipv6 | 46 (RFC 3542 value) | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` |
+| `ipv6TrafficClass` | ipv6 | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` |
+| `ipv6ExplicitCongestionNotification` | ipv6 | no | no | no | no | `IPV6_ECN` |
+| `udpSegmentSize` (send) | udp | no | `UDP_SEGMENT` | no | no | no |
+| `udpReceivedSegmentSize` | udp | no | `UDP_GRO` | no | no | `UDP_COALESCED_INFO` |
+
+Batch mechanisms:
+
+| Platform | Mechanism |
+|---|---|
+| Linux, Android | system calls; `sendmmsg` clamps the count to 1024, `recvmmsg` doesn't; bionic has them at every supported API level |
+| musl | on 64-bit, `sendmmsg` loops over `sendmsg` and clamps to `IOV_MAX`; otherwise the system call |
+| FreeBSD 11.0+ | a libc loop over `sendmsg`/`recvmsg`; `msg_len` is `ssize_t` |
+| OpenBSD 7.2+ | system calls |
+| Darwin | unavailable: `sendmsg_x`/`recvmsg_x` are declared only in a private header |
+| Windows | unavailable: no such call |
+
+### Descriptor footguns and platform facts
+
+Doc comments note the descriptor footguns marked in bold below, and System's own rules for peeked and owned descriptors. Everything else here is reference for reviewers and the implementation, not doc-comment content.
+
+Descriptor passing:
+- **Darwin leaks descriptors on control truncation.** Every passed descriptor is installed in the receiver's table before the copy-out; descriptors that don't fit stay open with no number visible to the caller. A partially copied message keeps its full `cmsg_len`.
+- **Darwin leaks every passed descriptor on a receive with no control buffer**: plain `receive`/`recv`/`read`, `receive(intoBuffers:)`, `receiveMessage` without `ancillary:`, and `receiveMessage` with a zero-capacity ancillary buffer.
+- Linux installs only the descriptors that fit, releases the rest, sets `MSG_CTRUNC`, and rewrites `cmsg_len`. FreeBSD copies whole control messages while they fit and closes the rest. OpenBSD fails with `EMSGSIZE` and discards them.
+- On `.controlTruncated`, call `closeReceivedDescriptors()`; on Darwin that still can't reach descriptors that didn't fit. Reserve with `space(forDescriptorCount:)` for the most descriptors a peer may send.
+- **Darwin has no `MSG_CMSG_CLOEXEC`** (through macOS 26): received descriptors arrive without close-on-exec, a race with fork and exec. No workaround before the separate file-control effort.
+- **Peek with rights:** Darwin zeroes the payload; FreeBSD copies kernel pointers instead of descriptors; Linux duplicates real descriptors, which must be closed; OpenBSD omits the message. `descriptors` returns `nil` and `closeReceivedDescriptors()` skips rights messages after a Darwin or FreeBSD peek.
+- **One owner per descriptor.** Copies of a buffer share descriptor numbers; close through one copy only, and don't call `closeReceivedDescriptors()` after adopting numbers from `descriptors`.
+- **OpenBSD `AF_UNIX`** accepts exactly one control message, of type `SCM_RIGHTS`, per send; System doesn't merge rights messages, so pass every descriptor in one `append(descriptors:)` call.
+- Most descriptors in one message: Darwin 254, Linux 253, FreeBSD 254 (64-bit; more is `EMSGSIZE`).
+
+Layout and alignment:
+- **Alignment.** Darwin's `cmsghdr` is 12 bytes and payloads are only 4-byte aligned, so 8-byte payloads such as `timeval` need unaligned loads. `unsafeValue(as:)` and every typed decoder load unaligned, and header fields are read unaligned, so `UnsafeAncillaryMessages` accepts memory at any alignment.
+- The raw `ancillary:` pointer passed to the unsafe `receiveMessage` must be aligned for `CInterop.CMsgHdr` (precondition).
+- `cmsghdr` and `msghdr` field widths differ across platforms (`socklen_t` vs `size_t`; musl pads). System fills headers itself from a zeroed header and computes `CMSG_SPACE`/`CMSG_LEN` per platform; it never calls the C macros, which disagree at the edges (musl's `CMSG_NXTHDR`).
+- `iovec` and `WSABUF` differ in field order and length width, so the vectored forms take buffer pointers and convert; a Windows length over `UInt32.max` is a precondition failure.
+- Darwin rejects a non-NULL control buffer of length 0 with `EINVAL` and zero `iovec`s with `EMSGSIZE`; System avoids both.
+
+Typed messages:
+- TOS width on send: Darwin requires an `int` and silently ignores other lengths; FreeBSD requires one byte; Linux takes either; OpenBSD has no per-message IPv4 TOS.
+- Received TOS type: `IP_TOS` on Linux and Windows, `IP_RECVTOS` on Darwin and FreeBSD.
+- IPv4 `in_pktinfo` layout differs on Windows; FreeBSD and OpenBSD have no `in_pktinfo` and use `IP_RECVDSTADDR` plus `IP_RECVIF`.
+- `IP_RECVIF` payloads vary in length; `ipv4ReceivedInterfaceIndex` reads `sdl_index` directly.
+- glibc hides `in6_pktinfo` behind `__USE_GNU`; System declares a layout-equivalent internal struct.
+- Timestamps: Darwin rewrites `SCM_TIMESTAMP` into the caller's `timeval` layout; 32-bit Linux has two timestamp types of different widths; FreeBSD `SO_TS_CLOCK` can switch the clock, and the decoder returns `nil` for `SCM_MONOTONIC` and `SCM_BINTIME`.
+- `UDP_SEGMENT` must be exactly a 16-bit payload; `UDP_GRO` delivers an `int`.
+- Windows refuses the CE codepoint on send with `WSAEINVAL`.
 
 ### Known constants not included
 

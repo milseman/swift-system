@@ -57,6 +57,7 @@ These are the design guidelines for this series: defaults and tiebreakers, not r
 - **Constants.** A constant or option-name type includes the January draft's constants, plus additions with a reason: POSIX lists it, or a real adopter needs it. Every other constant a platform defines is listed by name as a known constant not included, so nothing deferred is forgotten.
 - **Members on C structs.** Swift-named members on C structs (for example `sockaddr_in.port`) are fine and appropriate, and may use nicer Swift types where the context fits.
 - **C names.** C names go in doc comments. Use `@available(*, unavailable, renamed:)` declarations under C names sparingly.
+- **Doc comments.** Doc comments describe System's interface, not the platforms' behavior: System isn't a manual for systems programming, and obscure platform behavior is for the developer to look up. A doc comment adds a note only for a clear footgun (for example SIGPIPE on `send`, or a handle that stays open after a failed `close`). The platform facts in this spec are a reference for reviewers and the implementation, not doc-comment content.
 - **Descriptor kinds.** Downcasts throw and upcasts don't, as one pattern across descriptor kinds (`SocketDescriptor(_: FileDescriptor) throws`, `fileDescriptor` never fails).
 - **Getters.** Getters follow shipped System's style: no `get` prefix, and the value is returned (`localAddress()`). This is about getters; it doesn't mean every output is returned.
 
@@ -109,6 +110,8 @@ Windows:
   // the kernel still owns the buffer.
 }
 ```
+
+**Doc comment (Settled):** says that a `SocketDescriptor` is an unmanaged reference to a socket, which whoever owns it must close. (Text to come.)
 
 **Windows-unavailable members (Proposed):** declared with `@available(Windows, unavailable, message:)`, as released System marks its Windows gaps (`duplicate(as:options:)` is `@available(Windows, unavailable)`), so a call gets an explanation instead of "no member". Alternatives considered: leaving them out on Windows.
 
@@ -163,7 +166,7 @@ Each type is nested in `SocketDescriptor`. `.local` and `.unix` share a value, a
 | Member | C | Availability | Note |
 |---|---|---|---|
 | `outOfBand` | `MSG_OOB` | All | |
-| `doNotRoute` | `MSG_DONTROUTE` | All except OpenBSD | OpenBSD defines it but silently ignores it (`send(2)`). Windows: a provider may ignore it, so it stays with a doc note. Unverified whether Microsoft's in-box provider ignores it, as it ignores `SO_DONTROUTE`. |
+| `doNotRoute` | `MSG_DONTROUTE` | All except OpenBSD | OpenBSD defines it but silently ignores it (`send(2)`). Windows: a provider may ignore it, so it stays. Unverified whether Microsoft's in-box provider ignores it, as it ignores `SO_DONTROUTE`. |
 | `peek` | `MSG_PEEK` | All | |
 | `waitForAll` | `MSG_WAITALL` | All | Windows: blocking stream sockets only |
 | `endOfRecord` | `MSG_EOR` | Unix | |
@@ -201,7 +204,11 @@ The type has no members on Darwin: the newest published xnu (xnu-12377.121.6, a 
 
 Availability follows each platform's headers and kernel (cited per row).
 
-Option names are only unique within a level, so there is one name type per level, nested in `SocketDescriptor`. Each type implies its level. Each name type has the constant types' conformances (Design decisions: constant types) and exists on every platform, empty where its level doesn't exist, as `OpenOptions` does (Proposed).
+Option names are only unique within a level, so there is one name type per level, nested in `SocketDescriptor`. Each type implies its level. Each name type has the constant types' conformances (Design decisions: constant types).
+
+**Where the name types exist (Settled):** each exists where its level does. `SocketOption`, `TCPOption`, `UDPOption`, `IPOption` and `IPv6Option` exist everywhere; `LocalOption` exists on Darwin and FreeBSD, and `MPTCPOption` on glibc Linux. This follows released System, whose platform-specific types (`FileFlags`, `Mach`, `IORing`) are compiled only where they apply. A type that appears in cross-platform signatures exists everywhere instead, empty where it has no members, as `OpenOptions` does (`open` and `accept` take it on every platform). Alternatives considered:
+- Declaring `LocalOption` and `MPTCPOption` everywhere, empty where their level doesn't exist. Lost: they appear in no operation's signature (the `local` and `mptcp` levels get no per-level calls, §9), and `OptionLevel.local`/`.mptcp` need `#if` anyway, so an empty type buys no portable code; adding a platform later is additive, removing one isn't.
+- Declaring them everywhere but unavailable with a message, as `StatFS` is on Windows. Lost: off Apple platforms and Windows, this needs `#if` plus `@available(*, unavailable)` anyway, for no gain over leaving the type out.
 
 Naming (Proposed): the January draft's names stand where it has them (`SocketOption`, `noSigPipe` beside `MessageFlags.noSignal`, `error` for `SO_ERROR`); the "Socket" repetition in `SocketOption` is recorded in Alternatives considered. New names spell out "do not" as the posted `doNotRoute` does (`doNotFragment`), and name the value's role (`segmentSize`, as in §12.5's `appendUDPSegmentSize`).
 
@@ -339,9 +346,9 @@ Per-platform rules that follow from the table (Settled: the Notation rule):
 - **`SOL_MPTCP` (implementation):** glibc defines it and musl doesn't, but both build as `os(Linux)`, so `OptionLevel.mptcp` and `MPTCPOption.info` are guarded with `os(Linux) && !canImport(Musl)`. `canImport(Glibc)` would be wrong: Swift's `Glibc` module is also built for FreeBSD and OpenBSD (swiftlang/swift `stdlib/public/Platform/CMakeLists.txt:13`), which don't define `SOL_MPTCP`. swift-nio spells the same split this way (`NIOCore/ChannelOption.swift:22`).
 - **glibc (implementation):** `UDP_SEGMENT` and `UDP_GRO` (`<netinet/udp.h>`) and `MPTCP_INFO` (`<linux/mptcp.h>`) are not visible through `import Glibc`, because `SwiftGlibc.h` doesn't include those headers (compile check, Swift 6.1.3). The implementation hard-codes 103, 104 and 1, as it does for `EAI_NODATA` (-5).
 - **32-bit Linux and Android (implementation):** `SO_RCVTIMEO`, `SO_SNDTIMEO` and `SO_TIMESTAMP` are `sizeof`-conditional macros (values 66/67/63) that Swift can't import. The implementation hard-codes them, as NIO does.
-- **`mtuDiscover` (IPv4 and IPv6):** the value is an enum whose numbering differs between Linux and Windows (`DO` is 2 on Linux, 1 on Windows). The doc must say so. The value goes through §9's integer forms; there's no typed value, because no package uses the option (§10's inclusion rule). A typed accessor can be added later.
+- **`mtuDiscover` (IPv4 and IPv6):** the value is an enum whose numbering differs between Linux and Windows (`DO` is 2 on Linux, 1 on Windows). The value goes through §9's integer forms; there's no typed value, because no package uses the option (§10's inclusion rule). A typed accessor can be added later.
 
-Semantics the doc comments must state (verified against kernel source):
+Platform behavior, for reference (verified against kernel source; not doc-comment content, see Guidelines):
 
 **SO_REUSEADDR**
 - **xnu, FreeBSD, OpenBSD:**
@@ -358,7 +365,7 @@ Semantics the doc comments must state (verified against kernel source):
 - **Linux:** every socket must set it and have the same uid (inet_connection_sock.c:177-181; udp.c:155-158). The kernel load-balances across the group.
 - **Windows:** absent.
 
-**Other doc points**
+**Other platform facts**
 - `IP_MULTICAST_TTL`/`IP_MULTICAST_LOOP`: one byte on OpenBSD.
 - `IPV6_V6ONLY`: 0 is rejected on OpenBSD; the default is on for Windows.
 - `SO_LINGER`: ticks on Darwin.
@@ -390,6 +397,7 @@ extension Win32 {
 extension Win32Error { public init(_ error: Win32.SocketError) }   // bit-pattern conversion
 ```
 
+- **Emission (Settled):** every member of `Win32.SocketError` and its extensions (the named codes in Appendix A, §7.3's lookup codes, `init(rawValue:)`, the two conversions and `~=`) is `@_alwaysEmitIntoClient`, as `Errno`'s are. The exceptions are `description` and `debugDescription`, which follow `Errno`'s (`@inline(never)`; Notation, Emission).
 - **Conversions:** they're lossless only as bit-pattern conversions. A value-preserving conversion between `CInt` and `DWORD` traps at or above `0x80000000`, which includes the synthesized codes of [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) (Jonathan Flat's `Win32Error` proposal, in [apple/swift-system#392](https://github.com/apple/swift-system/pull/392), not yet on main).
 - **Capture rule:** System reads `WSAGetLastError()` immediately after the failing call. `WSAStartup` and `GetAddrInfoW`/`GetNameInfoW` return their error code directly; System uses that return value, not `WSAGetLastError()`.
 - **Naming rule (Settled):** each `WSAE*` code takes the name `Errno` uses for the same BSD code. Appendix A lists all 100 Winsock error constants: the 43 that map to BSD `errno` names (42 of them have an `Errno` member on Windows; `tooManyProcesses` is Darwin-only), and the Windows-only codes.
@@ -645,7 +653,7 @@ extension SocketAddress {
   - `SocketAddress(unix:)` uses `offsetof(sun_path) + pathBytes + 1` for a pathname, the form Linux returns from `getsockname`. On Darwin and the BSDs `sun_len` gets the same value; OpenBSD and xnu accept a length that includes the NUL (`openbsd uipc_usrreq.c:1603-1612`).
   - An unnamed address has length `offsetof(sun_path)`.
 - **Unnamed semantics:**
-  - Binding `.unnamed` autobinds to an abstract name on Linux and Android (`af_unix.c:1473-1475`). It fails with `EINVAL` on Darwin (`uipc_usrreq.c:1174-1176`) and FreeBSD (`uipc_usrreq.c:611-612`). The doc says so.
+  - Binding `.unnamed` autobinds to an abstract name on Linux and Android (`af_unix.c:1473-1475`). It fails with `EINVAL` on Darwin (`uipc_usrreq.c:1174-1176`) and FreeBSD (`uipc_usrreq.c:611-612`).
   - An unnamed peer reads back as `isUnnamed`: Darwin, FreeBSD and OpenBSD return a 16-byte `sun_noname` (xnu `uipc_usrreq.c:193`; FreeBSD `:126-127`; OpenBSD `:114`), Linux a 2-byte address (`af_unix.c:1907-1910`).
 - **Linux abstract namespace: deferred** (the January draft's future direction, kept; Settled), without loss:
   - `SocketAddress` holds abstract addresses losslessly, because it carries the length. Accepted peers round-trip, and `description` prints `@name`.
@@ -708,7 +716,7 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
   - It's two functions with the same shape on all six platforms.
 - **Optional, not throwing:**
   - Windows `if_nametoindex` documents that "it is not possible to determine an error code" (`nf-netioapi-if_nametoindex.md`).
-  - On Linux, glibc and musl open a socket to `ioctl(SIOCGIFINDEX)` (`if_index.c:39-46`; musl `if_nametoindex.c:13-15`), so a 0 can mean `EMFILE` as well as "no such interface". The doc says so.
+  - On Linux, glibc and musl open a socket to `ioctl(SIOCGIFINDEX)` (`if_index.c:39-46`; musl `if_nametoindex.c:13-15`), so a 0 can mean `EMFILE` as well as "no such interface".
 - **Name check:** `init?(named:)` returns `nil` without calling `if_nametoindex` when the name's UTF-8 count is `>= IF_NAMESIZE` (16 on Unix) or the name contains a NUL. musl copies it with an unterminated `strncpy` (`if_nametoindex.c:14`), and the kernel cuts it at 15 bytes (`dev_ioctl.c:704`), so a long name can match a *different* interface. glibc already rejects it (`if_index.c:33-37`, `ENODEV`). The `%zone` parsing in 6.7 goes through this initializer, so it gets the same check.
 - **Not a method on IPv6:** IPv4 multicast (`ip_mreqn.imr_ifindex`, `IP_MULTICAST_IF` on Windows) uses interface indices too.
 - **Windows:**
@@ -821,7 +829,7 @@ extension SocketAddress {
   - `reverseLookup` always requests both the host and the service, into `NI_MAXHOST` = 1025 and `NI_MAXSERV` = 32 byte buffers. Those are the sizes on Darwin, glibc, bionic, FreeBSD and Windows; musl defines 255 and OpenBSD 256 (`musl netdb.h:148`; `openbsd netdb.h:179`), so 1025 is safe everywhere.
   - bionic's `getnameinfo` takes `size_t` buffer lengths, an "Android ABI error" (`netdb.h:205-206`; Foundation shims it at `Host.swift:27-30`). System hides it.
 - **Flags of zero mean different things:**
-  - Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`; `libinfo.c:2468`, `netdb.h:230-234`). `AI_DEFAULT`'s `AI_V4MAPPED_CFG` is then rewritten to `AI_V4MAPPED` (`si_getaddrinfo.c:1518-1522`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only. The doc says so.
+  - Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`; `libinfo.c:2468`, `netdb.h:230-234`). `AI_DEFAULT`'s `AI_V4MAPPED_CFG` is then rewritten to `AI_V4MAPPED` (`si_getaddrinfo.c:1518-1522`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only.
   - glibc, musl, the BSDs and Windows treat it as no flags.
   - System passes `flags.rawValue` unchanged and documents the difference: layer 1 keeps each platform's C behavior. On Darwin, a caller who wants no defaults passes `ResolutionFlags(rawValue: 0x1000_0000)`, the value of `AI_UNUSABLE` (Libinfo `netdb.h:234`). `AI_UNUSABLE` is a known constant not included (7.2), so the C name needs `import Darwin`.
 - **Future direction:** skipping the host or the service in `reverseLookup` (saves an `/etc/services` lookup) is additive later.
@@ -891,7 +899,7 @@ public typealias AddressResolutionError = Win32.SocketError     // GetAddrInfoW 
 #endif
 
 #if os(Windows)
-extension Win32.SocketError {   // [P1 v2] the seven lookup codes marked "new" or "alias" below
+extension Win32.SocketError {   // [P1 v2] the seven lookup codes marked "new" or "alias" below; all @_alwaysEmitIntoClient (§4)
   public static var temporaryFailure: Self { get }          // WSATRY_AGAIN
   public static var invalidFlags: Self { get }              // WSAEINVAL, same value as .invalidArgument
   public static var nonRecoverableFailure: Self { get }     // WSANO_RECOVERY
@@ -921,7 +929,7 @@ extension Win32.SocketError {   // [P1 v2] the seven lookup codes marked "new" o
 - **Membership:** POSIX's ten codes plus `EAI_NODATA`. glibc, musl, Android and OpenBSD return `EAI_NODATA` (glibc `nss/getaddrinfo.c:862, 1011`; musl `getaddrinfo.c:97`, `lookup_ipliteral.c:18, 37`; bionic `dns/net/getaddrinfo.c:422, 728`; OpenBSD `asr/getaddrinfo_async.c:165`), and Windows returns `WSANO_DATA` (`nf-ws2tcpip-getaddrinfow.md`, error table). Darwin's Libinfo and FreeBSD's libc never return it: Libinfo never sets `SI_STATUS_EAI_NODATA`, and FreeBSD returns `EAI_NONAME` where it "used to be EAI_NODATA" (`getaddrinfo.c:562`). Known codes not included (reachable via `rawValue`): `EAI_ADDRFAMILY` (returned by glibc, `nss/getaddrinfo.c:937`), `EAI_BADHINTS`, `EAI_PROTOCOL`, glibc's `EAI_INPROGRESS`...`EAI_IDN_ENCODE`.
 - **`EAI_SYSTEM` on Unix:** `errno` is captured immediately after the call and stored. Errors stay in separate domains (Design decisions: errors): `AddressResolutionError` is never converted to `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 - **Equality, hashing and coding:** `==` and `hash(into:)` use `rawValue` and `systemError`, so equal values are interchangeable. These are written explicitly: for a `RawRepresentable` struct, the standard library's defaults would compare, hash and encode `rawValue` alone and drop `systemError`, and the compiler doesn't synthesize over them (compile check: two values with different `systemError` compared equal and encoded as the bare raw value). `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only. `Codable` encodes both fields, so decoding gives back an equal value; `init(rawValue:)` gives `systemError == nil`.
-- **Darwin (doc notes):** the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL` (`libinfo.c:2480-2482`) and returns `EAI_SYSTEM` only from the Mach async entry points (`libinfo.c:2776-2796`). It rejects an unsupported socket type or protocol with `EAI_BADHINTS` (12), not `EAI_SOCKTYPE` (`si_getaddrinfo.c:1477-1508`). It never returns `EAI_BADFLAGS`, since unknown flags are ignored. There is no `badHints` member (not POSIX, no adopter use); `EAI_BADHINTS` is reachable through `rawValue`, and the doc for `socketTypeNotSupported` says Darwin returns it instead.
+- **Darwin (platform facts):** the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL` (`libinfo.c:2480-2482`) and returns `EAI_SYSTEM` only from the Mach async entry points (`libinfo.c:2776-2796`). It rejects an unsupported socket type or protocol with `EAI_BADHINTS` (12), not `EAI_SOCKTYPE` (`si_getaddrinfo.c:1477-1508`). It never returns `EAI_BADFLAGS`, since unknown flags are ignored. There is no `badHints` member (not POSIX, no adopter use); `EAI_BADHINTS` is reachable through `rawValue`.
 - **Windows:** the `EAI_*` codes are Winsock codes. The function's other failures (`WSANOTINITIALISED`, a `WSAStartup` failure) are Winsock codes too. So the typealias is `Win32.SocketError` itself. `.system`, `.bufferOverflow`, `systemError` and `init(systemError:)` are Unix only. Don't use the `EAI_NODATA` macro on Windows: mingw defines it as 11004, while Wine's header, which follows the Windows SDK, defines it as `EAI_NONAME` (11001). The implementation uses `WSANO_DATA`.
   - The seven names marked "new" or "alias" above are static members of `Win32.SocketError`, declared in pitch 1 v2 (Settled), so `catch AddressResolutionError.unknownName` compiles and matches on all platforms. These are the Windows-only lookup codes §4 names.
   - `description` uses `FormatMessageW` (§4), never `gai_strerrorA`, which Microsoft documents as not thread-safe (`nf-ws2tcpip-getaddrinfow.md:140-145`). NIO calls `gai_strerrorA` (`SocketAddresses.swift:555`; `GetaddrinfoResolver.swift:155`).
@@ -957,7 +965,7 @@ static func pair(_ domain: Domain, _ type: ConnectionType, protocol: ProtocolID 
 // Connections (Settled)
 func bind(to address: SocketAddress, retryOnInterrupt: Bool = true) throws(SocketError)   // Linux and FreeBSD AF_UNIX bind can return EINTR
 func listen(backlog: Int) throws(SocketError)          // CInt(clamping: backlog); every kernel caps it at its own maximum, and negative values also mean the maximum on Linux, Darwin, FreeBSD and OpenBSD. Windows SOMAXCONN is 0x7fffffff (Winsock 2 winsock2.h; windows-sys reports the old winsock.h value 5)
-func connect(to address: SocketAddress) throws(SocketError)                           // no retryOnInterrupt. Docs: to finish an interrupted or non-blocking connect, wait for writability (Windows: also the exception set) and read the pending error (SO_ERROR; pitch 5's pendingError(), §10; §13)
+func connect(to address: SocketAddress) throws(SocketError)                           // no retryOnInterrupt. An interrupted or non-blocking connect finishes asynchronously (§13)
 func accept(retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor    // accept(fd, NULL, NULL)
 func accept(client: inout SocketAddress, retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor
 func accept(options: OpenOptions, retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor   // accept4; wherever the OS has it: Linux, Android, FreeBSD, OpenBSD; Darwin from macOS 27 only if its SDK has it (§2)
@@ -1068,7 +1076,7 @@ Facts behind the width table (verified against kernel sources). What happens whe
 | Value too large for the option | `UInt64.max` to an `int` option; 300 to OpenBSD's TTL | traps | throw: System would invent an error the kernel never returned; truncate: silently sends a different value |
 | Value too large for `T` | `socketOption(.receiveBufferSize, as: UInt8.self)` | traps | clamp, or truncate: both return a value the kernel didn't report |
 | A count read as `Bool` | `socketOption(.receiveBufferSize, as: Bool.self)` | nonzero is `true`, as C reads it | trap for counts: the table would have to classify flags and counts on every platform |
-| Linux doubles `SO_RCVBUF`/`SO_SNDBUF` | set 4096, get 8192 (`socket(7)`) | passed through and documented | halve on get on Linux: the kernel also clamps to `rmem_max`/`wmem_max`, so halving doesn't recover the value set, and it hides the real size |
+| Linux doubles `SO_RCVBUF`/`SO_SNDBUF` | set 4096, get 8192 (`socket(7)`) | passed through | halve on get on Linux: the kernel also clamps to `rmem_max`/`wmem_max`, so halving doesn't recover the value set, and it hides the real size |
 
 **Alternatives considered:**
 - **The generic `T` form** (the January draft's `getOption<T>`, and an `@unsafe` generic get and set). Lost: a wrong `T` builds an invalid value or sends padding, and with a generic setter beside the `Int` overload, a `CInt` or `UInt8` argument picks the generic and sends its own width (one byte to an `int` option) with no diagnostic (compile-tested with Swift 6.1.3).
@@ -1163,7 +1171,7 @@ extension CInterop {
 - Negative values are a precondition failure.
 - The getter returns `nil` when lingering is off, `.zero` for an abortive close.
 - The parameter is `duration`, not `timeout`, because it isn't one.
-- The doc also notes: on Linux, `close` blocks for the linger time even on a non-blocking socket; on Windows, `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` and the handle stays open (§8); on Windows, a linger that runs out resets the connection, while the other platforms keep sending in the background.
+- Platform facts (not doc-comment content): on Linux, `close` blocks for the linger time even on a non-blocking socket; on Windows, a linger that runs out resets the connection, while the other platforms keep sending in the background. The Windows `close` that fails with `.wouldBlock` and leaves the handle open is a footgun, noted on `close` (§8).
 
 Alternatives considered: throwing on a value too large, as rustix does (lost: clamping matches the timeouts); truncating to whole seconds (lost: 0.5 s would become an abortive close); Go's `SetLinger(sec int)`, with a negative value meaning the system default and 0 meaning abortive (lost: `Duration?` says "off" with `nil` and keeps units in the type).
 
@@ -1206,7 +1214,7 @@ func accept(client: inout SocketAddress, nonBlocking: Bool, retryOnInterrupt: Bo
 
 - **Fused forms:** they use `SOCK_NONBLOCK` where it exists, and otherwise `fcntl` or `ioctlsocket` right after creation (Windows `open`: `WSASocketW`, then `ioctlsocket` with `FIONBIO`).
 - **The fused `accept` never relies on inheritance** (§13). Where `accept4` exists it passes `SOCK_NONBLOCK` or not, which fixes the mode either way. On Darwin and Windows it sets the requested mode explicitly after accepting. Plain `accept` inherits the listener's mode on Darwin, FreeBSD, OpenBSD and Windows, and not on Linux or Android.
-- **Documentation:** the fused forms are two steps on Darwin and Windows. `WSAEventSelect` and `WSAAsyncSelect` force non-blocking mode, and while either is active, `setNonBlocking(false)` fails with `WSAEINVAL` (`winsock-ioctls.md`, FIONBIO). An accepted socket inherits the listener's selection, so it starts the same way.
+- **Platform behavior:** the fused forms are two steps on Darwin and Windows. `WSAEventSelect` and `WSAAsyncSelect` force non-blocking mode, and while either is active, `setNonBlocking(false)` fails with `WSAEINVAL` (`winsock-ioctls.md`, FIONBIO). An accepted socket inherits the listener's selection, so it starts the same way.
 - **Failure after creation (Proposed):** on Darwin and Windows, if setting the mode fails, `open(…, nonBlocking:)` and `accept(nonBlocking:)` close the new socket and throw, so callers don't write their own cleanup. NIO does the same (`BaseSocket.swift:193-200`, `ServerSocket.swift:128-135`).
 - **Darwin:** `fcntl(F_SETFL)` on a socket can fail with `EINVAL`. NIO works around this; the implementation should check its handling.
 - **`nonBlocking:` and `options:`:** `nonBlocking:` has no default, so it never competes with the plain overloads. It decides the mode: where `SOCK_NONBLOCK` exists, System sets or clears it in `options` to match.
@@ -1570,7 +1578,7 @@ mutating func appendUDPSegmentSize(_ size: UInt16)   // Linux UDP_SEGMENT
 var udpReceivedSegmentSize: Int? { get }             // Linux UDP_GRO; Windows UDP_COALESCED_INFO
 ```
 
-What the doc comments must say (verified):
+Platform facts the implementation handles (verified; not doc-comment content):
 - **TOS byte width on send differs:**
   - Darwin requires `CMSG_LEN(sizeof(int))` and silently ignores any other length (`in_tclass.c:1031-1039`).
   - FreeBSD requires `CMSG_LEN(sizeof(u_char))` (`udp_usrreq.c:1243-1248`).
@@ -1589,6 +1597,7 @@ What the doc comments must say (verified):
 - **`UDP_SEGMENT`** must be exactly `CMSG_LEN(sizeof(__u16))` (`udp.c:1223-1226`). `UDP_GRO` delivers an `int` (`include/linux/udp.h:192`).
 - **Windows ECN on send:** "Your application isn't allowed to specify the Congestion Encountered (CE) code point when sending datagrams. The send will return with error WSAEINVAL." (`winsock-ecn.md:18`).
 - **OpenBSD `append(descriptors:)`:** OpenBSD `AF_UNIX` accepts exactly one control message, of type `SCM_RIGHTS`, per send. A second rights message or any other cmsg is `EINVAL` (`uipc_usrreq.c:1226-1231`). System doesn't merge rights messages: pass every descriptor in one `append(descriptors:)` call.
+What the doc comments state (System's own behavior, and the descriptor footguns):
 - **Peeked rights.** `receiveMessage` records in the buffer whether `.peek` was passed. After a peek, Darwin delivers zeroed payloads and FreeBSD delivers kernel pointers instead of descriptors (12.8), so on those platforms `descriptors` returns `nil` and `closeReceivedDescriptors()` skips rights messages. A Linux peek delivers real duplicates, which must be closed like any received descriptor; OpenBSD omits the message. Contents written through `withUnsafeUninitializedCapacity` carry no record: the caller is responsible for them.
 - **Descriptors only on the owning buffer (Settled).** The owning buffer records whether `.peek` was passed; `UnsafeAncillaryMessages` can't know, and closing the numbers a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input, or whatever a kernel pointer's low bits name). So the view gives raw bytes for rights messages, as the January draft did for every message. Alternatives considered: the decoder on the view, documented as the caller's responsibility; the decoder on the view with a required `peeked:` argument, which can be added later.
 - **One owner per descriptor.** `descriptors` returns plain numbers. `closeReceivedDescriptors()` removes the rights messages it closed, so calling it again closes nothing. Copies of a buffer share the numbers: close through one copy only, and don't call `closeReceivedDescriptors()` after adopting numbers from `descriptors`.
@@ -1862,7 +1871,7 @@ Each proposal records these in Alternatives considered.
 4. [P1] **`SocketOption.dontRoute`:** renamed `doNotRoute`, to match `MessageFlags.doNotRoute`.
 5. [P5] **Raw generic `getOption<T>(_ level:, _ option: CInt) -> T`:** becomes the bytes-based raw form plus the typed per-level calls.
 6. [P5] **`getSocketOption -> CInt`:** becomes the `Bool`, integer and bytes forms (§9); there are no generic forms over arbitrary `T`.
-7. [P5] **Errors in the January draft's doc comments:**
+7. [P5] **Platform details in the January draft's doc comments:** dropped (see Guidelines, "Doc comments"). Some were also wrong:
    - `TCP_KEEPALIVE` is in seconds on Darwin, not milliseconds.
    - `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin.
    - `SO_REUSEADDR` doesn't allow two listeners on the BSDs.

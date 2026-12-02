@@ -193,7 +193,7 @@ extension SocketDescriptor {
 
 ### Typed accessors
 
-> TODO (prose): get and set pairs, as methods because properties can't have throwing setters. Included only where the C value type is a trap and a package uses the option ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)). Accessor names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: no surveyed package uses it directly, and the integer forms send seconds on every platform. `reuseAddress` has no accessor: it uses the `Bool` form, and its docs must state the Windows takeover semantics and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md) option semantics). `TCP_INFO`-style structs are deferred.
+> TODO (prose): get and set pairs, as methods because properties can't have throwing setters. Included only where the C value type is a trap and a package uses the option ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)). Accessor names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: no surveyed package uses it directly, and the integer forms send seconds on every platform. `reuseAddress` has no accessor: it uses the `Bool` form, and its doc notes the Windows takeover footgun and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
 
 ```swift
 extension SocketDescriptor {
@@ -328,7 +328,7 @@ extension CInterop {
 
 > TODO (prose): `UserID` and `GroupID` are released System's types from `Stat`; `processID` is the new `CInterop.ProcessID` and is `nil` when the system reports none (Linux reports 0 for a peer in another pid namespace; on Darwin the pid is a second call that can fail). `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import. IPv6 multicast joins copy bytes internally: `ipv6_mreq` holds an `in6_addr`, a C union, so it isn't `BitwiseCopyable`.
 
-> TODO (prose): per-accessor handling ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)): timeouts are `timeval` on Unix (`_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows; C's zero ("never") maps to `nil` both ways; positive values round up to the platform unit and clamp. Linger uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks; Windows `linger` fields are `u_short` (65535 s at most). Linger clamps to about 327 s on Darwin (a 16-bit count of 1/100 s), 32767 s on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 s on Windows. The docs note that on Linux `close` blocks for the linger time even on a non-blocking socket; that on Windows `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock`; and that on Windows a linger that runs out resets the connection. `pendingError()` is a method because reading `SO_ERROR` clears it; 0 is `nil`. IPv6 multicast uses `ipv6_mreq`, which takes an interface index everywhere. IPv4 joins by index use `MCAST_JOIN_GROUP` where it exists (Darwin, Linux, Android, FreeBSD), `ip_mreqn` on OpenBSD, and on Windows `ip_mreq` with the index written as 0.0.0.x (Darwin silently drops an `ip_mreqn` index); joins by address use `ip_mreq`, which every platform accepts. The IPv4 index setter uses `ip_mreqn` (Linux, FreeBSD, OpenBSD), `IP_MULTICAST_IFINDEX` (Darwin) or a `DWORD` index (Windows); the getter is address-only because Linux reports only an address. OpenBSD takes a 1-byte TTL and loop; Windows takes `DWORD`.
+> TODO (prose): per-accessor handling ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)): timeouts are `timeval` on Unix (`_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows; C's zero ("never") maps to `nil` both ways; positive values round up to the platform unit and clamp. Linger uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks; Windows `linger` fields are `u_short` (65535 s at most). Linger clamps to about 327 s on Darwin (a 16-bit count of 1/100 s), 32767 s on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 s on Windows. The one linger footgun the docs note is on Windows: `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` and the handle stays open ([SYS-0021](0021-socket-operations.md)). `pendingError()` is a method because reading `SO_ERROR` clears it; 0 is `nil`. IPv6 multicast uses `ipv6_mreq`, which takes an interface index everywhere. IPv4 joins by index use `MCAST_JOIN_GROUP` where it exists (Darwin, Linux, Android, FreeBSD), `ip_mreqn` on OpenBSD, and on Windows `ip_mreq` with the index written as 0.0.0.x (Darwin silently drops an `ip_mreqn` index); joins by address use `ip_mreq`, which every platform accepts. The IPv4 index setter uses `ip_mreqn` (Linux, FreeBSD, OpenBSD), `IP_MULTICAST_IFINDEX` (Darwin) or a `DWORD` index (Windows); the getter is address-only because Linux reports only an address. OpenBSD takes a 1-byte TTL and loop; Windows takes `DWORD`.
 
 ### Errors
 
@@ -340,19 +340,7 @@ extension CInterop {
 
 ### Platform availability
 
-| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| Socket options | yes | yes | yes | yes | yes | yes | yes |
-
-Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Accessors not available everywhere:
-
-| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
-|---|---|---|---|---|---|---|---|
-| `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
-
-> TODO (prose): option-name rules that affect these calls: Linux `sendLowWaterMark` is get-only and always 1; `mtuDiscover`'s enum numbering differs between Linux and Windows and goes through the integer forms (no typed value); Darwin's `IPV6_RECVPKTINFO`/`IPV6_DONTFRAG` values are supplied by System; 32-bit Linux and Android `SO_RCVTIMEO`/`SO_SNDTIMEO`/`SO_TIMESTAMP` are hard-coded ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed) per-platform rules).
-
-> TODO (prose): correct the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s doc comments: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.
+Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
@@ -486,3 +474,19 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 | `ipv4MulticastInterface()`, `setIPv4MulticastInterface(_:)` (address) | `IP_MULTICAST_IF` (`in_addr`) |
 | `setIPv4MulticastInterface(_:)` (index) | `IP_MULTICAST_IF` with `ip_mreqn` (Linux, FreeBSD, OpenBSD); `IP_MULTICAST_IFINDEX` (Darwin); `IP_MULTICAST_IF` with a `DWORD` index (Windows) |
 | `ipv4MulticastTimeToLive`, `ipv4MulticastLoop`; `ipv6MulticastInterface`, `ipv6MulticastHops`, `ipv6MulticastLoop` (and setters) | `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP`; `IPV6_MULTICAST_IF`, `IPV6_MULTICAST_HOPS`, `IPV6_MULTICAST_LOOP` |
+
+### Platform availability
+
+| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| Socket options | yes | yes | yes | yes | yes | yes | yes |
+
+Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Accessors not available everywhere:
+
+| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
+|---|---|---|---|---|---|---|---|
+| `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
+
+> TODO (prose): option-name rules that affect these calls: Linux `sendLowWaterMark` is get-only and always 1; `mtuDiscover`'s enum numbering differs between Linux and Windows and goes through the integer forms (no typed value); Darwin's `IPV6_RECVPKTINFO`/`IPV6_DONTFRAG` values are supplied by System; 32-bit Linux and Android `SO_RCVTIMEO`/`SO_SNDTIMEO`/`SO_TIMESTAMP` are hard-coded ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed) per-platform rules).
+
+> TODO (prose): the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s doc comments carried platform details, which this pitch drops (doc comments describe System's interface). Some were also wrong: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.

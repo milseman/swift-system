@@ -133,7 +133,7 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
 }
 ```
 
-Facts the doc comments state:
+Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
 - **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. Larger on OpenBSD.
 - **Lengths:** a length above `capacity` traps (no kernel returns one for a supported family; the largest is a Linux `AF_UNIX` name at 111 bytes). On Windows and 32-bit Android, where `socklen_t` is signed, a negative length traps.
@@ -310,7 +310,7 @@ extension SocketAddress {
 }
 ```
 
-Facts the doc comments state:
+Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
 - **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
 - **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix, so `IPv4.Address` serves directly as a socket option value (`IP_MULTICAST_IF` takes an `in_addr`). `IPv6` and `IPv6.Address` don't: `in6_addr` is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions. Windows `IN_ADDR` is a union too, so on Windows `IPv4` doesn't declare it either.
@@ -388,7 +388,7 @@ extension SocketAddress {
 }
 ```
 
-Facts the doc comments state:
+Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
 - **`maxPathLength`:** every address System builds is NUL-terminated inside `sun_path`. OpenBSD rejects a full 104-byte path, and FreeBSD rejects one when the length counts the NUL, as System's lengths do. swift-nio's limit is 103 on every platform. Reading accepts longer, unterminated kernel-returned paths.
 - **Unnamed:** binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD (Windows doesn't autobind; see **Windows**).
@@ -438,7 +438,7 @@ System parses and prints addresses itself, in Swift, without `inet_pton`, `inet_
 | `IPv6.init?(_:port:)` | an `IPv6.Address` string, optionally followed by `%zone` (RFC 4007 section 11). A decimal zone is the scope ID (at most `UInt32.max`). Any other zone is an interface name, looked up with `NetworkInterface(named:)`; `nil` if not found. An empty zone is rejected. | `getaddrinfo(AI_NUMERICHOST)` with a zone |
 | `IPv4.description`, `IPv6.description`, `SocketAddress.description` | as in **`SocketAddress`** (zone always numeric) | |
 
-- Divergence facts for the doc or the motivation: `inet_pton(AF_INET, "010.1.1.1")` is accepted by Darwin, OpenBSD and Android and rejected by glibc, musl and FreeBSD.
+- Divergence facts for the motivation: `inet_pton(AF_INET, "010.1.1.1")` is accepted by Darwin, OpenBSD and Android and rejected by glibc, musl and FreeBSD.
 
 > TODO (prose): no `ExpressibleByStringLiteral` in this pitch; see **Future directions**.
 
@@ -602,7 +602,7 @@ extension SocketAddress {
 }
 ```
 
-Facts the doc comments state:
+Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
 - **Results are an owning array.** System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW`) before returning, on success and failure alike. No C memory escapes.
 - **Strings:** Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` containing a NUL throws `.unknownName` before any lookup.
@@ -680,8 +680,7 @@ public struct AddressResolutionError: RawRepresentable, Error, Sendable, Hashabl
   /// The corresponding C constant is `EAI_SERVICE`.
   public static var serviceNotSupported: AddressResolutionError { get }
 
-  /// The corresponding C constant is `EAI_SOCKTYPE`. Darwin returns
-  /// `EAI_BADHINTS` instead.
+  /// The corresponding C constant is `EAI_SOCKTYPE`.
   public static var socketTypeNotSupported: AddressResolutionError { get }
 
   /// The corresponding C constant is `EAI_SYSTEM`.
@@ -697,7 +696,7 @@ On Windows, these lookup codes are added to `Win32.SocketError`, so `catch Addre
 
 Declared in [SYS-0019](0019-socket-descriptor.md) v2 on `Win32.SocketError`: `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
 
-Facts the doc comments state:
+Notes (System's behavior, plus platform facts for reviewers; doc comments note only footguns):
 
 - **Separate domains:** `AddressResolutionError` is never converted to `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 - **Equality, hashing and coding** use `rawValue` and `systemError`, and are written explicitly: the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
@@ -710,64 +709,7 @@ Facts the doc comments state:
 
 ### Platform availability
 
-| Entry | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| `SocketAddress`, `IPv4`, `IPv6` (all members), text forms | yes | yes | yes | yes | yes | yes | yes |
-| `SocketAddress.Unix` | yes | yes | yes | yes | yes | yes | 10 version 1803+, stream only |
-| `NetworkInterface` | yes | yes | yes | yes | yes | yes | Vista+ |
-| Swift-named members on C structs | yes | yes | yes | yes | yes | yes | yes |
-| `resolve`, `reverseLookup`, hints, results | yes | yes | yes | yes | yes | yes | yes (`GetAddrInfoW`/`GetNameInfoW`) |
-| `AddressResolutionError` | yes (struct) | yes | yes | yes | yes | yes | yes (typealias) |
-
-Flag values per platform (**D**: defined, but rejected or ignored, so left out):
-
-| Member | C | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|---|
-| `passive` | `AI_PASSIVE` | 0x1 | 0x1 | 0x1 | 0x1 | 0x1 | 1 | 1 |
-| `canonicalName` | `AI_CANONNAME` | 0x2 | 0x2 | 0x2 | 0x2 | 0x2 | 2 | 2 |
-| `numericHost` | `AI_NUMERICHOST` | 0x4 | 0x4 | 0x4 | 0x4 | 0x4 | 4 | 4 |
-| `numericService` | `AI_NUMERICSERV` | 0x1000 | 0x400 | 0x400 | 0x8 | 0x8 | 16 | **D** 8 ("not supported by Microsoft providers") |
-| `v4Mapped` | `AI_V4MAPPED` | 0x800 | 0x8 | 0x8 | **D** 0x800 (`EAI_BADFLAGS`) | 0x800 | not defined | 0x800 (Vista+) |
-| `all` | `AI_ALL` | 0x100 | 0x10 | 0x10 | **D** 0x100 (`EAI_BADFLAGS`) | 0x100 | not defined | 0x100 (Vista+) |
-| `addressConfigured` | `AI_ADDRCONFIG` | 0x400 | 0x20 | 0x20 | 0x400 | 0x400 | 64 | 0x400 (Vista+) |
-| `numericHost` (reverse) | `NI_NUMERICHOST` | 0x2 | 1 | 0x1 | 0x2 | 0x2 | 1 | 2 |
-| `numericService` (reverse) | `NI_NUMERICSERV` | 0x8 | 2 | 0x2 | 0x8 | 0x8 | 2 | 8 |
-| `noFullyQualified` | `NI_NOFQDN` | 0x1 | 4 | 0x4 | 0x1 | 0x1 | 4 | 1 |
-| `nameRequired` | `NI_NAMEREQD` | 0x4 | 8 | 0x8 | 0x4 | 0x4 | 8 | 4 |
-| `datagram` | `NI_DGRAM` | 0x10 | 16 | 0x10 | 0x10 | 0x10 | 16 | 0x10 |
-
-Darwin's `AI_MASK` omits `AI_V4MAPPED` and `AI_ALL`, but its resolver never checks it and honors both.
-
-Resolution error codes:
-
-| Member | C | Darwin, Android, FreeBSD | glibc, musl | OpenBSD | Windows |
-|---|---|---|---|---|---|
-| `temporaryFailure` | `EAI_AGAIN` | 2 | -3 | -3 | `WSATRY_AGAIN` 11002 |
-| `invalidFlags` | `EAI_BADFLAGS` | 3 | -1 | -1 | `WSAEINVAL` 10022 |
-| `nonRecoverableFailure` | `EAI_FAIL` | 4 | -4 | -4 | `WSANO_RECOVERY` 11003 |
-| `addressFamilyNotSupported` | `EAI_FAMILY` | 5 | -6 | -6 | `WSAEAFNOSUPPORT` 10047 |
-| `noMemory` | `EAI_MEMORY` | 6 | -10 | -10 | `WSA_NOT_ENOUGH_MEMORY` 8 |
-| `noAddress` | `EAI_NODATA` | 7 (Darwin and FreeBSD: visible only in non-strict POSIX modes) | -5 (glibc: `__USE_GNU`) | -5 | `WSANO_DATA` 11004 |
-| `unknownName` | `EAI_NONAME` | 8 | -2 | -2 | `WSAHOST_NOT_FOUND` 11001 |
-| `serviceNotSupported` | `EAI_SERVICE` | 9 | -8 | -8 | `WSATYPE_NOT_FOUND` 10109 |
-| `socketTypeNotSupported` | `EAI_SOCKTYPE` | 10 | -7 | -7 | `WSAESOCKTNOSUPPORT` 10044 |
-| `system` | `EAI_SYSTEM` | 11 | -11 | -11 | not available |
-| `bufferOverflow` | `EAI_OVERFLOW` | 14 (FreeBSD: `__BSD_VISIBLE`) | -12 | -14 | not available |
-
-Swift's Glibc module doesn't import `EAI_NODATA` (defined under `__USE_GNU`), so the implementation hard-codes -5.
-
-Platform facts the types rest on:
-
-| Fact | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| `sa_family_t` | 8-bit | `unsigned short` | `unsigned short` | `unsigned short` | 8-bit | 8-bit | `ADDRESS_FAMILY` (`u_short`) |
-| `sa_len`/`sin_len`/`sun_len` byte | yes | no | no | no | yes | yes | no |
-| `socklen_t` | `__uint32_t` | `unsigned int` | `unsigned` | `int32_t` on 32-bit, `uint32_t` on LP64 | `__uint32_t` | `__uint32_t` | `int` |
-| `sizeof(sockaddr_storage)` | 128 | 128 | 128 | 128 | 128 | **256** | 128 |
-| `sun_path` capacity | 104 | 108 | 108 | 108 | 104 | 104 | 108 |
-| `sin6_flowinfo` byte order | network | network | network | network | network | network | network |
-| `IF_NAMESIZE` | 16 | 16 | 16 | 16 | 16 | 16 | 256 (`NDIS_IF_MAX_STRING_SIZE`) |
-| `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN` | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | **22 / 65** |
+Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
@@ -873,7 +815,7 @@ Resolution:
 - **Returning `(addresses, canonicalName)`:** lost; the January draft's `canonicalName` on the first result (POSIX) stands.
 - **Optional `hostname`/`service` in `ReverseLookupResult` (January draft):** non-optional, because `getnameinfo` always fills both.
 - **`NI_NUMERICSCOPE`:** left out; glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
-- **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** lost; the raw `resolve` keeps each platform's C behavior and documents it.
+- **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** lost; the raw `resolve` keeps each platform's C behavior.
 - **Passing a hostname with an embedded NUL to `getaddrinfo`:** lost; C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
 - **ANSI `getaddrinfo` on Windows:** lost to `GetAddrInfoW`; the ANSI form uses the active code page, so non-ASCII names depend on the system locale.
 - **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. Lost to the January draft's `ReverseResolutionFlags`, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
@@ -932,6 +874,67 @@ None.
 | `SocketAddress.ReverseResolutionFlags` | `NI_*` |
 | `AddressResolutionError` | `EAI_*` (Windows: `WSA*` codes) |
 | `AddressResolutionError.description` | `gai_strerror` (Windows: `FormatMessageW`) |
+
+### Platform availability
+
+| Entry | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| `SocketAddress`, `IPv4`, `IPv6` (all members), text forms | yes | yes | yes | yes | yes | yes | yes |
+| `SocketAddress.Unix` | yes | yes | yes | yes | yes | yes | 10 version 1803+, stream only |
+| `NetworkInterface` | yes | yes | yes | yes | yes | yes | Vista+ |
+| Swift-named members on C structs | yes | yes | yes | yes | yes | yes | yes |
+| `resolve`, `reverseLookup`, hints, results | yes | yes | yes | yes | yes | yes | yes (`GetAddrInfoW`/`GetNameInfoW`) |
+| `AddressResolutionError` | yes (struct) | yes | yes | yes | yes | yes | yes (typealias) |
+
+Flag values per platform (**D**: defined, but rejected or ignored, so left out):
+
+| Member | C | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|---|
+| `passive` | `AI_PASSIVE` | 0x1 | 0x1 | 0x1 | 0x1 | 0x1 | 1 | 1 |
+| `canonicalName` | `AI_CANONNAME` | 0x2 | 0x2 | 0x2 | 0x2 | 0x2 | 2 | 2 |
+| `numericHost` | `AI_NUMERICHOST` | 0x4 | 0x4 | 0x4 | 0x4 | 0x4 | 4 | 4 |
+| `numericService` | `AI_NUMERICSERV` | 0x1000 | 0x400 | 0x400 | 0x8 | 0x8 | 16 | **D** 8 ("not supported by Microsoft providers") |
+| `v4Mapped` | `AI_V4MAPPED` | 0x800 | 0x8 | 0x8 | **D** 0x800 (`EAI_BADFLAGS`) | 0x800 | not defined | 0x800 (Vista+) |
+| `all` | `AI_ALL` | 0x100 | 0x10 | 0x10 | **D** 0x100 (`EAI_BADFLAGS`) | 0x100 | not defined | 0x100 (Vista+) |
+| `addressConfigured` | `AI_ADDRCONFIG` | 0x400 | 0x20 | 0x20 | 0x400 | 0x400 | 64 | 0x400 (Vista+) |
+| `numericHost` (reverse) | `NI_NUMERICHOST` | 0x2 | 1 | 0x1 | 0x2 | 0x2 | 1 | 2 |
+| `numericService` (reverse) | `NI_NUMERICSERV` | 0x8 | 2 | 0x2 | 0x8 | 0x8 | 2 | 8 |
+| `noFullyQualified` | `NI_NOFQDN` | 0x1 | 4 | 0x4 | 0x1 | 0x1 | 4 | 1 |
+| `nameRequired` | `NI_NAMEREQD` | 0x4 | 8 | 0x8 | 0x4 | 0x4 | 8 | 4 |
+| `datagram` | `NI_DGRAM` | 0x10 | 16 | 0x10 | 0x10 | 0x10 | 16 | 0x10 |
+
+Darwin's `AI_MASK` omits `AI_V4MAPPED` and `AI_ALL`, but its resolver never checks it and honors both.
+
+Resolution error codes:
+
+| Member | C | Darwin, Android, FreeBSD | glibc, musl | OpenBSD | Windows |
+|---|---|---|---|---|---|
+| `temporaryFailure` | `EAI_AGAIN` | 2 | -3 | -3 | `WSATRY_AGAIN` 11002 |
+| `invalidFlags` | `EAI_BADFLAGS` | 3 | -1 | -1 | `WSAEINVAL` 10022 |
+| `nonRecoverableFailure` | `EAI_FAIL` | 4 | -4 | -4 | `WSANO_RECOVERY` 11003 |
+| `addressFamilyNotSupported` | `EAI_FAMILY` | 5 | -6 | -6 | `WSAEAFNOSUPPORT` 10047 |
+| `noMemory` | `EAI_MEMORY` | 6 | -10 | -10 | `WSA_NOT_ENOUGH_MEMORY` 8 |
+| `noAddress` | `EAI_NODATA` | 7 (Darwin and FreeBSD: visible only in non-strict POSIX modes) | -5 (glibc: `__USE_GNU`) | -5 | `WSANO_DATA` 11004 |
+| `unknownName` | `EAI_NONAME` | 8 | -2 | -2 | `WSAHOST_NOT_FOUND` 11001 |
+| `serviceNotSupported` | `EAI_SERVICE` | 9 | -8 | -8 | `WSATYPE_NOT_FOUND` 10109 |
+| `socketTypeNotSupported` | `EAI_SOCKTYPE` | 10 | -7 | -7 | `WSAESOCKTNOSUPPORT` 10044 |
+| `system` | `EAI_SYSTEM` | 11 | -11 | -11 | not available |
+| `bufferOverflow` | `EAI_OVERFLOW` | 14 (FreeBSD: `__BSD_VISIBLE`) | -12 | -14 | not available |
+
+Swift's Glibc module doesn't import `EAI_NODATA` (defined under `__USE_GNU`), so the implementation hard-codes -5.
+
+Platform facts the types rest on:
+
+| Fact | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| `sa_family_t` | 8-bit | `unsigned short` | `unsigned short` | `unsigned short` | 8-bit | 8-bit | `ADDRESS_FAMILY` (`u_short`) |
+| `sa_len`/`sin_len`/`sun_len` byte | yes | no | no | no | yes | yes | no |
+| `socklen_t` | `__uint32_t` | `unsigned int` | `unsigned` | `int32_t` on 32-bit, `uint32_t` on LP64 | `__uint32_t` | `__uint32_t` | `int` |
+| `sizeof(sockaddr_storage)` | 128 | 128 | 128 | 128 | 128 | **256** | 128 |
+| `sun_path` capacity | 104 | 108 | 108 | 108 | 104 | 104 | 108 |
+| `sin6_flowinfo` byte order | network | network | network | network | network | network | network |
+| `IF_NAMESIZE` | 16 | 16 | 16 | 16 | 16 | 16 | 256 (`NDIS_IF_MAX_STRING_SIZE`) |
+| `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN` | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | **22 / 65** |
 
 ### Known constants not included
 

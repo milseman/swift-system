@@ -79,6 +79,8 @@ See the **Appendix** for a table of Swift API to C mappings.
 
 ### `SocketDescriptor`
 
+> TODO (prose): the doc comment says that a `SocketDescriptor` is an unmanaged reference to a socket, which whoever owns it must close.
+
 ```swift
 /// A socket descriptor.
 ///
@@ -518,7 +520,7 @@ extension SocketDescriptor {
 
 Option names are unique only within a level, so there is one name type per level. Each type implies its level.
 
-> TODO (prose): the option-name types have the constant types' conformances and exist on every platform, empty where their level doesn't exist, as `OpenOptions` is.
+> TODO (prose): the option-name types have the constant types' conformances. Each exists where its level does: `LocalOption` on Darwin and FreeBSD, `MPTCPOption` on glibc Linux, the rest everywhere. This follows released System's platform-specific types (`FileFlags`, `Mach`, `IORing`); `OpenOptions` exists everywhere because `open` and `accept` take it on every platform ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed)).
 
 #### `SocketOption`
 
@@ -908,18 +910,17 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
+  #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
   /// Local (Unix domain) option names.
   @frozen
   public struct LocalOption: RawRepresentable, Sendable, Hashable, Codable {
     public var rawValue: CInt
     public init(rawValue: CInt)
 
-    #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
     /// Credentials of the connected peer.
     ///
     /// The corresponding C constant is `LOCAL_PEERCRED`.
     public static var peerCredentials: LocalOption { get }
-    #endif
 
     #if SYSTEM_PACKAGE_DARWIN
     /// Effective process ID of the connected peer.
@@ -928,6 +929,7 @@ extension SocketDescriptor {
     public static var peerEffectiveProcessID: LocalOption { get }
     #endif
   }
+  #endif
 }
 ```
 
@@ -935,19 +937,19 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
+  #if os(Linux) && !canImport(Musl)  // glibc only: musl doesn't define SOL_MPTCP
   /// Multipath TCP option names.
   @frozen
   public struct MPTCPOption: RawRepresentable, Sendable, Hashable, Codable {
     public var rawValue: CInt
     public init(rawValue: CInt)
 
-    #if os(Linux) && !canImport(Musl)  // glibc only: musl doesn't define SOL_MPTCP
     /// Multipath TCP connection information.
     ///
     /// The corresponding C constant is `MPTCP_INFO`.
     public static var info: MPTCPOption { get }
-    #endif
   }
+  #endif
 }
 ```
 
@@ -997,7 +999,7 @@ extension Win32Error {
 #endif
 ```
 
-Each named `WSAE*` code takes the name `Errno` uses for the same BSD code.
+Each named `WSAE*` code takes the name `Errno` uses for the same BSD code. Every member of `Win32.SocketError` and its extensions is `@_alwaysEmitIntoClient`, as `Errno`'s are, except `description` and `debugDescription`, which follow `Errno`'s.
 
 ```swift
 #if os(Windows)
@@ -1143,98 +1145,7 @@ Each constant and option-name type conforms to `CustomStringConvertible` and `Cu
 
 ### Platform availability
 
-| | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | WASI |
-|---|---|---|---|---|---|---|---|---|
-| This pitch | yes | yes | yes | yes | yes | yes | yes | no |
-
-A member exists where the platform's headers define it and its shipped kernel, with stock loadable modules, supports it. A member whose meaning differs on a platform, or that a platform documents as ignored, is left out there.
-
-#### Constants not available everywhere
-
-| Constant | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
-|---|---|---|---|---|---|---|---|
-| `Domain.routing` | yes | no | no | yes | yes | no | Linux's `PF_ROUTE` is netlink |
-| `Domain.keyManagement` | yes | yes | yes | yes | yes | no | FreeBSD: needs the `ipsec` kernel module; Linux: needs `CONFIG_NET_KEY` |
-| `Domain.vsock` | yes | yes | yes | no | no | no | Darwin: macOS 11 and later |
-| `Domain.packet` | no | yes | yes | no | no | no | |
-| `Domain.system`, `Domain.networkDevice` | yes | no | no | no | no | no | |
-| `ConnectionType.reliablyDeliveredMessage` | no | yes | yes | no | no | no | Linux and Android via TIPC |
-| `ConnectionType.sequencedPacketStream` | no | yes | yes | yes | yes | no | Darwin's `AF_UNIX` handles only stream and datagram |
-| `ProtocolID.mptcp` | no | yes | no | no | no | no | Linux 5.6 and later with `CONFIG_MPTCP`; no Android kernel enables it |
-| `MessageFlags.doNotRoute` | yes | yes | yes | yes | no | yes | OpenBSD ignores it. Windows: a provider may ignore it |
-| `MessageFlags.endOfRecord` | yes | yes | yes | yes | yes | no | |
-| `MessageFlags.receivedDescriptorsCloseOnExec` | no | yes | yes | yes | yes | no | |
-| `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
-| `MessageFlags.waitForOne` | no | yes | yes | yes | yes | no | |
-| `OpenOptions.nonBlocking` | no | yes | yes | yes | yes | no | |
-| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later); for review by Windows experts |
-| `OpenOptions.closeOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
-
-#### Constants available everywhere, with platform notes
-
-| Constant | Note |
-|---|---|
-| `Domain.unix` | Windows: Windows 10 version 1803 and later, stream only, no ancillary data |
-| `Domain.local` | Windows uses `AF_UNIX` (no `AF_LOCAL`) |
-| `Domain.ipv6` | value differs per platform (Windows 23) |
-| `ConnectionType.raw`, `ProtocolID.raw` | Windows: needs Administrator |
-| `ProtocolID.icmp` | Windows: raw sockets only |
-| `MessageFlags.waitForAll` | Windows: blocking stream sockets only |
-| `MessageFlags.dataTruncated`, `.controlTruncated` | Windows: result flags from `WSARecvMsg` only |
-| `MessageFlags.noSignal` | Darwin: macOS 11, iOS 14 and later; earlier kernels ignore it. Windows: value 0, no effect |
-
-#### Option levels and names not available everywhere
-
-| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
-|---|---|---|---|---|---|---|---|
-| `OptionLevel.local` | yes | no | no | yes | no | no | |
-| `OptionLevel.mptcp`, `MPTCPOption.info` | no | glibc only | no | no | no | no | musl and bionic don't define `SOL_MPTCP` |
-| `SocketOption.reusePort` | yes | yes | yes | yes | yes | no | |
-| `SocketOption.exclusiveAddressUse` | no | no | no | no | no | yes | |
-| `SocketOption.doNotRoute` | yes | yes | yes | yes | yes | no | Windows providers silently ignore it |
-| `SocketOption.sendLowWaterMark` | yes | get only | get only | yes | yes | no | Linux always returns 1. Windows fails get and set with `WSAEINVAL` |
-| `SocketOption.receiveLowWaterMark` | yes | yes | yes | yes | yes | no | Windows fails get and set with `WSAEINVAL` |
-| `SocketOption.noSigPipe` | yes | no | no | yes | no | no | |
-| `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | OpenBSD's struct has a different field order |
-| `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
-| `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | until a Windows test shows `TCP_MAXSEG` works. OpenBSD: set only lowers it |
-| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
-| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
-| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |
-| `TCPOption.info` | no | yes | yes | yes | yes | no | layout differs per platform. Windows uses the `SIO_TCP_INFO` ioctl |
-| `TCPOption.connectionInfo` | yes | no | no | no | no | no | |
-| `UDPOption.segmentSize`, `.receiveOffload` | no | yes | yes | no | no | no | |
-| `IPOption.receiveTypeOfService` | yes | yes | yes | yes | no | yes | Windows: datagram sockets only |
-| `IPOption.receivePacketInfo` | yes | yes | yes | no | no | yes | FreeBSD and OpenBSD use `receiveDestinationAddress` and `receiveInterface` |
-| `IPOption.doNotFragment` | yes | no | no | yes | no | yes | Windows: UDP and ICMP only |
-| `IPOption.mtuDiscover`, `IPv6Option.mtuDiscover` | no | yes | yes | no | no | yes | enum values differ between Linux and Windows |
-| `IPOption.receiveDestinationAddress`, `.receiveInterface` | yes | no | no | yes | yes | no | |
-| `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
-| `LocalOption.peerCredentials` | yes | no | no | yes | no | no | struct layout differs between Darwin and FreeBSD |
-| `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |
-
-#### Option doc notes
-
-> TODO (prose): the doc comments must state these facts ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed), "Semantics the doc comments must state").
-
-- `reuseAddress`: semantics differ on every family.
-  - Darwin, FreeBSD, OpenBSD: allows binding a specific address on a port a wildcard socket holds (and the reverse), and rebinding while connected sockets, including `TIME_WAIT`, hold the port. Two sockets on the same unicast address and port still conflict unless the existing one set `reusePort`. For a multicast address it counts as `reusePort`.
-  - Linux TCP: allows rebinding over `TIME_WAIT`, never a second listener.
-  - Linux UDP: if both sockets set it, they may bind the same address and port.
-  - Windows: a second socket that sets it may bind a port already in use unless the holder set `exclusiveAddressUse`. Since Windows Server 2003, a bind from a different user account succeeds only if the first socket also set it; from the same account it succeeds whether or not the first socket set it. After a forced bind, which socket receives traffic is indeterminate, except for multicast.
-- `reusePort`: BSDs and Darwin allow full duplicate binding if every socket sets it, with no load balancing (FreeBSD balances only with `SO_REUSEPORT_LB`). Linux requires the same user ID on every socket and load-balances.
-- `linger`: `l_linger` counts ticks on Darwin. Windows fields are `u_short`.
-- `sendBufferSize`, `receiveBufferSize`: Linux doubles the value.
-- `sendTimeout`, `receiveTimeout`: Unix `struct timeval`; Windows `DWORD` milliseconds.
-- `error`: get only; reading it clears the error.
-- `debug`: Linux needs `CAP_NET_ADMIN` to set it.
-- `keepAliveIdle`: seconds on every platform.
-- `multicastTimeToLive`, `IPOption.multicastLoop`: one byte on OpenBSD.
-- `addMembership`, `dropMembership`: Darwin takes `ip_mreq` only; Linux, FreeBSD and OpenBSD also take `ip_mreqn`.
-- `v6Only`: OpenBSD rejects 0 and allows it only before bind; Windows defaults to on.
-- `IPv6Option.doNotFragment`: Windows documents its effect only under `IPV6_USER_MTU`.
-- `IPv6Option.receivePacketInfo`, `IPv6Option.doNotFragment`: Darwin defines them only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them; System supplies the values.
-- `mtuDiscover`: Linux `DONT` 0, `WANT` 1, `DO` 2, `PROBE` 3, `INTERFACE` 4, `OMIT` 5; Windows `NOT_SET` 0, `DO` 1, `DONT` 2, `PROBE` 3.
+Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
@@ -1347,6 +1258,11 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 - A single option type, as the January draft's raw `getOption(_:_:)` takes a level and a bare `CInt`. Lost: option names are unique only within a level, so each name type implies its level.
 
+### `LocalOption` and `MPTCPOption` on every platform
+
+- Declaring both types everywhere, empty where their level doesn't exist, as `OpenOptions` is. Lost: neither appears in an operation's signature (the `local` and `mptcp` levels have no per-level calls), and `OptionLevel.local`/`.mptcp` need `#if` anyway, so an empty type buys no portable code. Adding a platform later is additive; removing one isn't.
+- Declaring them everywhere but unavailable with a message, as released `StatFS` is on Windows. Lost: off Apple platforms and Windows this needs `#if` plus `@available(*, unavailable)` anyway.
+
 ### One member per platform spelling
 
 - Separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, `IP_DONTFRAG` and `IP_DONTFRAGMENT`. Lost: where the option means the same thing, one member maps per platform, as `ProtocolID.ipv4` and the January draft's `keepAliveIdle` do.
@@ -1439,6 +1355,101 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 | `MPTCPOption` | `MPTCP_*` |
 | `SocketError` | `errno` (Unix); `WSAGetLastError()` (Windows) |
 | `Win32.SocketError.description` | `FormatMessageW` |
+
+### Platform availability
+
+| | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | WASI |
+|---|---|---|---|---|---|---|---|---|
+| This pitch | yes | yes | yes | yes | yes | yes | yes | no |
+
+A member exists where the platform's headers define it and its shipped kernel, with stock loadable modules, supports it. A member whose meaning differs on a platform, or that a platform documents as ignored, is left out there.
+
+#### Constants not available everywhere
+
+| Constant | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
+|---|---|---|---|---|---|---|---|
+| `Domain.routing` | yes | no | no | yes | yes | no | Linux's `PF_ROUTE` is netlink |
+| `Domain.keyManagement` | yes | yes | yes | yes | yes | no | FreeBSD: needs the `ipsec` kernel module; Linux: needs `CONFIG_NET_KEY` |
+| `Domain.vsock` | yes | yes | yes | no | no | no | Darwin: macOS 11 and later |
+| `Domain.packet` | no | yes | yes | no | no | no | |
+| `Domain.system`, `Domain.networkDevice` | yes | no | no | no | no | no | |
+| `ConnectionType.reliablyDeliveredMessage` | no | yes | yes | no | no | no | Linux and Android via TIPC |
+| `ConnectionType.sequencedPacketStream` | no | yes | yes | yes | yes | no | Darwin's `AF_UNIX` handles only stream and datagram |
+| `ProtocolID.mptcp` | no | yes | no | no | no | no | Linux 5.6 and later with `CONFIG_MPTCP`; no Android kernel enables it |
+| `MessageFlags.doNotRoute` | yes | yes | yes | yes | no | yes | OpenBSD ignores it. Windows: a provider may ignore it |
+| `MessageFlags.endOfRecord` | yes | yes | yes | yes | yes | no | |
+| `MessageFlags.receivedDescriptorsCloseOnExec` | no | yes | yes | yes | yes | no | |
+| `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
+| `MessageFlags.waitForOne` | no | yes | yes | yes | yes | no | |
+| `OpenOptions.nonBlocking` | no | yes | yes | yes | yes | no | |
+| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later); for review by Windows experts |
+| `OpenOptions.closeOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
+
+#### Constants available everywhere, with platform notes
+
+| Constant | Note |
+|---|---|
+| `Domain.unix` | Windows: Windows 10 version 1803 and later, stream only, no ancillary data |
+| `Domain.local` | Windows uses `AF_UNIX` (no `AF_LOCAL`) |
+| `Domain.ipv6` | value differs per platform (Windows 23) |
+| `ConnectionType.raw`, `ProtocolID.raw` | Windows: needs Administrator |
+| `ProtocolID.icmp` | Windows: raw sockets only |
+| `MessageFlags.waitForAll` | Windows: blocking stream sockets only |
+| `MessageFlags.dataTruncated`, `.controlTruncated` | Windows: result flags from `WSARecvMsg` only |
+| `MessageFlags.noSignal` | Darwin: macOS 11, iOS 14 and later; earlier kernels ignore it. Windows: value 0, no effect |
+
+#### Option levels and names not available everywhere
+
+| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
+|---|---|---|---|---|---|---|---|
+| `OptionLevel.local`, `LocalOption` | yes | no | no | yes | no | no | |
+| `OptionLevel.mptcp`, `MPTCPOption` | no | glibc only | no | no | no | no | musl and bionic don't define `SOL_MPTCP` |
+| `SocketOption.reusePort` | yes | yes | yes | yes | yes | no | |
+| `SocketOption.exclusiveAddressUse` | no | no | no | no | no | yes | |
+| `SocketOption.doNotRoute` | yes | yes | yes | yes | yes | no | Windows providers silently ignore it |
+| `SocketOption.sendLowWaterMark` | yes | get only | get only | yes | yes | no | Linux always returns 1. Windows fails get and set with `WSAEINVAL` |
+| `SocketOption.receiveLowWaterMark` | yes | yes | yes | yes | yes | no | Windows fails get and set with `WSAEINVAL` |
+| `SocketOption.noSigPipe` | yes | no | no | yes | no | no | |
+| `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | OpenBSD's struct has a different field order |
+| `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
+| `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | until a Windows test shows `TCP_MAXSEG` works. OpenBSD: set only lowers it |
+| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
+| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
+| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |
+| `TCPOption.info` | no | yes | yes | yes | yes | no | layout differs per platform. Windows uses the `SIO_TCP_INFO` ioctl |
+| `TCPOption.connectionInfo` | yes | no | no | no | no | no | |
+| `UDPOption.segmentSize`, `.receiveOffload` | no | yes | yes | no | no | no | |
+| `IPOption.receiveTypeOfService` | yes | yes | yes | yes | no | yes | Windows: datagram sockets only |
+| `IPOption.receivePacketInfo` | yes | yes | yes | no | no | yes | FreeBSD and OpenBSD use `receiveDestinationAddress` and `receiveInterface` |
+| `IPOption.doNotFragment` | yes | no | no | yes | no | yes | Windows: UDP and ICMP only |
+| `IPOption.mtuDiscover`, `IPv6Option.mtuDiscover` | no | yes | yes | no | no | yes | enum values differ between Linux and Windows |
+| `IPOption.receiveDestinationAddress`, `.receiveInterface` | yes | no | no | yes | yes | no | |
+| `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
+| `LocalOption.peerCredentials` | yes | no | no | yes | no | no | struct layout differs between Darwin and FreeBSD |
+| `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |
+
+#### Option platform notes
+
+Reference for reviewers and the implementation ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed)). Doc comments describe System's interface, not these platform behaviors; of these, only `reuseAddress`'s takeover on Windows is a footgun worth a note.
+
+- `reuseAddress`: semantics differ on every family.
+  - Darwin, FreeBSD, OpenBSD: allows binding a specific address on a port a wildcard socket holds (and the reverse), and rebinding while connected sockets, including `TIME_WAIT`, hold the port. Two sockets on the same unicast address and port still conflict unless the existing one set `reusePort`. For a multicast address it counts as `reusePort`.
+  - Linux TCP: allows rebinding over `TIME_WAIT`, never a second listener.
+  - Linux UDP: if both sockets set it, they may bind the same address and port.
+  - Windows: a second socket that sets it may bind a port already in use unless the holder set `exclusiveAddressUse`. Since Windows Server 2003, a bind from a different user account succeeds only if the first socket also set it; from the same account it succeeds whether or not the first socket set it. After a forced bind, which socket receives traffic is indeterminate, except for multicast.
+- `reusePort`: BSDs and Darwin allow full duplicate binding if every socket sets it, with no load balancing (FreeBSD balances only with `SO_REUSEPORT_LB`). Linux requires the same user ID on every socket and load-balances.
+- `linger`: `l_linger` counts ticks on Darwin. Windows fields are `u_short`.
+- `sendBufferSize`, `receiveBufferSize`: Linux doubles the value.
+- `sendTimeout`, `receiveTimeout`: Unix `struct timeval`; Windows `DWORD` milliseconds.
+- `error`: get only; reading it clears the error.
+- `debug`: Linux needs `CAP_NET_ADMIN` to set it.
+- `keepAliveIdle`: seconds on every platform.
+- `multicastTimeToLive`, `IPOption.multicastLoop`: one byte on OpenBSD.
+- `addMembership`, `dropMembership`: Darwin takes `ip_mreq` only; Linux, FreeBSD and OpenBSD also take `ip_mreqn`.
+- `v6Only`: OpenBSD rejects 0 and allows it only before bind; Windows defaults to on.
+- `IPv6Option.doNotFragment`: Windows documents its effect only under `IPV6_USER_MTU`.
+- `IPv6Option.receivePacketInfo`, `IPv6Option.doNotFragment`: Darwin defines them only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them; System supplies the values.
+- `mtuDiscover`: Linux `DONT` 0, `WANT` 1, `DO` 2, `PROBE` 3, `INTERFACE` 4, `OMIT` 5; Windows `NOT_SET` 0, `DO` 1, `DONT` 2, `PROBE` 3.
 
 ### Known constants not included
 

@@ -399,20 +399,7 @@ Can each call fail with `EINTR`?
 
 ### Platform availability
 
-| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
-|---|---|---|---|---|---|---|---|
-| Socket operations | yes | yes | yes | yes | yes | yes | yes |
-
-Members not available everywhere:
-
-| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
-|---|---|---|---|---|---|---|---|
-| `pair(_:_:protocol:options:)` | yes | yes | yes | yes | yes | no | Winsock has no `socketpair` |
-| `accept(options:)`, `accept(client:options:)` and its pointer form | from macOS 27 if its SDK has `accept4` (unverified) | yes | yes | yes | yes | no | `accept4` |
-| `isNonBlocking()` | yes | yes | yes | yes | yes | no | Windows can't report the mode |
-| `readableByteCount()`, `isAtOutOfBandMark()` | no | no | no | no | no | yes | Windows `ioctlsocket` |
-
-> TODO (prose): `OpenOptions` has no members on Darwin ([SYS-0019](0019-socket-descriptor.md)), so `open(options:)` takes only `[]` there; on Windows its only member is `closeOnExec` (`WSA_FLAG_NO_HANDLE_INHERIT`). Span-taking entries carry the standard library's span availability.
+Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
@@ -459,7 +446,7 @@ Members not available everywhere:
 
 > TODO (prose): pointers, each one line:
 
-- Readiness polling, and with it a helper that finishes a connect in progress (out of scope; docs give the recipe).
+- Readiness polling, and with it a helper that finishes a connect in progress (out of scope).
 - `IORing` socket requests; file control (`fcntl`). Separate efforts.
 - Messages: `sendmsg`/`recvmsg`, ancillary data, batches ([SYS-0022](0022-socket-messages.md)).
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
@@ -530,3 +517,20 @@ None.
 | `accept(nonBlocking:...)`, `accept(client:nonBlocking:...)` | `accept4`, or `accept` then `fcntl` (Darwin) | `accept` then `ioctlsocket(FIONBIO)` |
 | `readableByteCount()` | n/a | `ioctlsocket(FIONREAD)` |
 | `isAtOutOfBandMark()` | n/a | `ioctlsocket(SIOCATMARK)` |
+
+### Platform availability
+
+| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
+|---|---|---|---|---|---|---|---|
+| Socket operations | yes | yes | yes | yes | yes | yes | yes |
+
+Members not available everywhere:
+
+| Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
+|---|---|---|---|---|---|---|---|
+| `pair(_:_:protocol:options:)` | yes | yes | yes | yes | yes | no | Winsock has no `socketpair` |
+| `accept(options:)`, `accept(client:options:)` and its pointer form | from macOS 27 if its SDK has `accept4` (unverified) | yes | yes | yes | yes | no | `accept4` |
+| `isNonBlocking()` | yes | yes | yes | yes | yes | no | Windows can't report the mode |
+| `readableByteCount()`, `isAtOutOfBandMark()` | no | no | no | no | no | yes | Windows `ioctlsocket` |
+
+> TODO (prose): `OpenOptions` has no members on Darwin ([SYS-0019](0019-socket-descriptor.md)), so `open(options:)` takes only `[]` there; on Windows its only member is `closeOnExec` (`WSA_FLAG_NO_HANDLE_INHERIT`). Span-taking entries carry the standard library's span availability.
