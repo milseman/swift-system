@@ -16,7 +16,7 @@
   * Adds `SocketError`: `Errno` on Unix, `Win32.SocketError` on Windows.
   * Adds option levels (`OptionLevel`) and one option-name type per level: `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption`, `MPTCPOption`.
   * Adds the members later pitches need: `MessageFlags.waitForOne`, the message option names (`IPOption.receiveDestinationAddress`, `.receiveInterface`, `.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification`), and the seven Windows lookup error names.
-  * Removes `ProtocolID.mptcp` on Android: no Android GKI kernel enables MPTCP.
+  * Removes `ProtocolID.mptcp` on Android: Android kernels don't enable MPTCP.
   * Makes `MessageFlags.endOfRecord` Unix-only, `MessageFlags.noSignal` a member with no effect on Windows, and `MessageFlags.doNotRoute` available on Windows.
   * Makes `OpenOptions.closeOnExec` available on Windows, mapped to `WSA_FLAG_NO_HANDLE_INHERIT`; on Windows, `open` always creates non-inheritable sockets.
   * Notes minimum versions and kernel modules: `vsock` and `noSignal` need macOS 11 on Darwin; `keyManagement` needs a kernel module on FreeBSD and Linux; `receivedDescriptorsCloseOnFork` and `closeOnFork` need FreeBSD 15.0 or OpenBSD 7.8.
@@ -316,7 +316,7 @@ Socket operations, addresses, option get and set, and messages come in the later
 
 ## Detailed design
 
-See the **Appendix** for a table of Swift API to C mappings.
+See the **Appendix** for a table of Swift API to C mappings, and for per-platform availability.
 
 - All API is `@_alwaysEmitIntoClient`, except `SocketDescriptor.init(_:)` and the `description` properties, which follow `FileDescriptor`.
 - New API is `@available(System 199, *)` until a release is assigned.
@@ -707,7 +707,7 @@ extension SocketDescriptor {
 
 The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows. If a later Darwin SDK adds `SOCK_CLOEXEC` and the related flags, Darwin gets those members then, as `PipeOptions` did.
 
-On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, as Go, Rust's standard library, CPython (since 3.4), .NET, APR and libuv do. `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
+On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
 
 ### `OptionLevel`
 
@@ -1250,7 +1250,6 @@ Each named `WSAE*` code takes the name `Errno` uses for the same BSD code. Every
 #if os(Windows)
 extension Win32.SocketError {
   /// The corresponding C constant is `WSAEINTR`.
-  /// Microsoft: a blocking call was canceled by `WSACancelBlockingCall`.
   public static var interrupted: Self { get }
   /// The corresponding C constant is `WSAEBADF`.
   public static var badFileDescriptor: Self { get }
@@ -1317,10 +1316,9 @@ extension Win32.SocketError {
   /// The corresponding C constant is `WSAECONNREFUSED`.
   public static var connectionRefused: Self { get }
   /// The corresponding C constant is `WSAELOOP`.
-  /// Microsoft: "Cannot translate name".
+  /// On Windows, this code means a name couldn't be translated.
   public static var tooManySymbolicLinkLevels: Self { get }
   /// The corresponding C constant is `WSAENAMETOOLONG`.
-  /// Microsoft: "A name component or a name was too long".
   public static var fileNameTooLong: Self { get }
   /// The corresponding C constant is `WSAEHOSTDOWN`.
   public static var hostIsDown: Self { get }
@@ -1329,17 +1327,17 @@ extension Win32.SocketError {
   /// The corresponding C constant is `WSAENOTEMPTY`.
   public static var directoryNotEmpty: Self { get }
   /// The corresponding C constant is `WSAEPROCLIM`.
-  /// Microsoft: too many applications are using Winsock.
+  /// On Windows, this code means too many processes are using Winsock.
   public static var tooManyProcesses: Self { get }
   /// The corresponding C constant is `WSAEUSERS`.
   public static var tooManyUsers: Self { get }
   /// The corresponding C constant is `WSAEDQUOT`.
   public static var diskQuotaExceeded: Self { get }
   /// The corresponding C constant is `WSAESTALE`.
-  /// Microsoft: "Stale file handle reference".
+  /// On Windows, this code means a file handle reference is no longer available.
   public static var staleNFSFileHandle: Self { get }
   /// The corresponding C constant is `WSAEREMOTE`.
-  /// Microsoft: "Item is remote".
+  /// On Windows, this code means the item isn't available locally.
   public static var tooManyRemoteLevels: Self { get }
 
   // Windows-only startup codes
@@ -1384,10 +1382,6 @@ Each constant and option-name type conforms to `CustomStringConvertible` and `Cu
 - Bits or values with no named constant print as the type and raw value (`ConnectionType(rawValue: 10)`).
 - Where two names share a value, the description uses `local` and `default` (`Domain`, `ProtocolID`) and `ip` (`OptionLevel`).
 
-### Platform availability
-
-Per-platform availability is in the [Appendix](#platform-availability-1).
-
 ## Windows
 
 Windows ships in this proposal alongside Unix. Winsock follows BSD sockets closely, but differs in its handle type, its error codes and its startup.
@@ -1419,9 +1413,9 @@ Windows ships in this proposal alongside Unix. Winsock follows BSD sockets close
 ### Linkage and startup
 
 - System imports `WinSDK`, which autolinks `WS2_32.Lib` (and `iphlpapi.lib`, which [SYS-0020](0020-socket-addresses-and-resolution.md)'s interface lookups need).
-- `WSAStartup` must precede any Winsock call, `getaddrinfo` included, and is reference-counted with `WSACleanup`. System calls it itself, lazily, on the first call that touches Winsock (creating a socket, resolving a name, or any other Winsock call), once per process behind a thread-safe once-guard (`WSAStartup` isn't thread-safe under Wine), requesting version 2.2.
-- System never calls `WSACleanup`: process exit cleans up, and System's reference keeps Winsock started even when a caller pairs its own `WSAStartup` and `WSACleanup`.
-- A startup failure throws its error as `Win32.SocketError` from the call that triggered it. A failure is remembered: every later Winsock call throws the same error, with no retry (Go's `sync.OnceFunc` does the same; Rust's standard library instead tries again on the next call). There is no public API. A call on an adopted `SOCKET` runs the same once-guard.
+- `WSAStartup` must precede any Winsock call, `getaddrinfo` included, and is reference-counted with `WSACleanup`. System calls it itself, lazily, on the first call that touches Winsock (creating a socket, resolving a name, or any other Winsock call), once per process behind a thread-safe once-guard, requesting version 2.2.
+- System doesn't call `WSACleanup`: process exit cleans up, and System's reference keeps Winsock started even when a caller pairs its own `WSAStartup` and `WSACleanup`.
+- A startup failure throws its error as `Win32.SocketError` from the call that triggered it. A failure is remembered: every later Winsock call throws the same error, with no retry. There is no public API to start Winsock or to retry a failed start. A call on an adopted `SOCKET` runs the same once-guard.
 
 ## Source compatibility
 
@@ -1537,7 +1531,7 @@ Inheritable is Winsock's own default. But an inherited socket outlives its owner
 
 ### A Windows-only `inheritable` option
 
-Its polarity is the opposite of `closeOnExec`, `[.closeOnExec, .inheritable]` would need a meaning, and portable code would need `#if`. A child that should get a socket gets it when it's spawned: through a handle list, which requires making the handle inheritable just before the spawn, or through `WSADuplicateSocket`, which Microsoft documents for sharing sockets between processes.
+We considered a Windows-only `inheritable` option for `open`. Its polarity is the opposite of `closeOnExec`, `[.closeOnExec, .inheritable]` would need a meaning, and portable code would need `#if`. A child that should get a socket gets it when it's spawned: through a handle list, which requires making the handle inheritable just before the spawn, or through `WSADuplicateSocket`, which Microsoft documents for sharing sockets between processes.
 
 ### Who starts Winsock
 
@@ -1572,9 +1566,7 @@ Starting it at load time, from a C runtime initializer, risks deadlock: Microsof
 
 ### Platform availability
 
-| | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | WASI |
-|---|---|---|---|---|---|---|---|---|
-| This pitch | yes | yes | yes | yes | yes | yes | yes | no |
+All of this proposal's types exist on every supported platform except WASI; individual members vary as listed below.
 
 A member exists where the platform's headers define it and its shipped kernel, with stock loadable modules, supports it. A member whose meaning differs on a platform, or that a platform documents as ignored, is left out there.
 
@@ -1589,14 +1581,14 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `Domain.system`, `Domain.networkDevice` | yes | no | no | no | no | no | |
 | `ConnectionType.reliablyDeliveredMessage` | no | yes | yes | no | no | no | Linux and Android via TIPC |
 | `ConnectionType.sequencedPacketStream` | no | yes | yes | yes | yes | no | Darwin's `AF_UNIX` handles only stream and datagram |
-| `ProtocolID.mptcp` | no | yes | no | no | no | no | Linux 5.6 and later with `CONFIG_MPTCP`; no Android kernel enables it |
+| `ProtocolID.mptcp` | no | yes | no | no | no | no | Linux 5.6 and later with `CONFIG_MPTCP`; Android kernels don't enable it |
 | `MessageFlags.doNotRoute` | yes | yes | yes | yes | no | yes | OpenBSD ignores it. Windows: a provider may ignore it |
 | `MessageFlags.endOfRecord` | yes | yes | yes | yes | yes | no | |
 | `MessageFlags.receivedDescriptorsCloseOnExec` | no | yes | yes | yes | yes | no | |
 | `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 | `MessageFlags.waitForOne` | no | yes | yes | yes | yes | no | |
 | `OpenOptions.nonBlocking` | no | yes | yes | yes | yes | no | |
-| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later), which `open` always passes |
+| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT`, which `open` always passes |
 | `OpenOptions.closeOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 
 #### Constants available everywhere, with platform notes
@@ -1605,7 +1597,6 @@ A member exists where the platform's headers define it and its shipped kernel, w
 |---|---|
 | `Domain.unix` | Windows: Windows 10 version 1803 and later, stream only, no ancillary data |
 | `Domain.local` | Windows uses `AF_UNIX` (no `AF_LOCAL`) |
-| `Domain.ipv6` | value differs per platform (Windows 23) |
 | `ConnectionType.raw`, `ProtocolID.raw` | Windows: needs Administrator |
 | `ProtocolID.icmp` | Windows: raw sockets only |
 | `MessageFlags.waitForAll` | Windows: blocking stream sockets only |
@@ -1621,16 +1612,16 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `SocketOption.reusePort` | yes | yes | yes | yes | yes | no | |
 | `SocketOption.exclusiveAddressUse` | no | no | no | no | no | yes | |
 | `SocketOption.doNotRoute` | yes | yes | yes | yes | yes | no | Windows providers silently ignore it |
-| `SocketOption.sendLowWaterMark` | yes | get only | get only | yes | yes | no | Linux always returns 1. Windows fails get and set with `WSAEINVAL` |
-| `SocketOption.receiveLowWaterMark` | yes | yes | yes | yes | yes | no | Windows fails get and set with `WSAEINVAL` |
+| `SocketOption.sendLowWaterMark` | yes | get only | get only | yes | yes | no | Linux always returns 1 |
+| `SocketOption.receiveLowWaterMark` | yes | yes | yes | yes | yes | no | |
 | `SocketOption.noSigPipe` | yes | no | no | yes | no | no | |
-| `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | OpenBSD's struct has a different field order |
+| `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | |
 | `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
 | `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | OpenBSD: set only lowers it |
-| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
-| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
-| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |
-| `TCPOption.info` | no | yes | yes | yes | yes | no | layout differs per platform. Windows uses the `SIO_TCP_INFO` ioctl |
+| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | |
+| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | |
+| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows: at most 255 |
+| `TCPOption.info` | no | yes | yes | yes | yes | no | layout differs per platform |
 | `TCPOption.connectionInfo` | yes | no | no | no | no | no | |
 | `UDPOption.segmentSize`, `.receiveOffload` | no | yes | yes | no | no | no | |
 | `IPOption.receiveTypeOfService` | yes | yes | yes | yes | no | yes | Windows: datagram sockets only |
@@ -1639,7 +1630,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `IPOption.mtuDiscover`, `IPv6Option.mtuDiscover` | no | yes | yes | no | no | yes | enum values differ between Linux and Windows |
 | `IPOption.receiveDestinationAddress`, `.receiveInterface` | yes | no | no | yes | yes | no | |
 | `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
-| `LocalOption.peerCredentials` | yes | no | no | yes | no | no | struct layout differs between Darwin and FreeBSD |
+| `LocalOption.peerCredentials` | yes | no | no | yes | no | no | |
 | `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |
 
 ### Other descriptor kinds
