@@ -322,7 +322,7 @@ Socket operations, addresses, option get and set, and messages come in the later
 
 See the **Appendix** for a table of Swift API to C mappings, and for per-platform availability.
 
-- All API is `@_alwaysEmitIntoClient`, except `SocketDescriptor.init(_:)` and the `description` and `debugDescription` properties, which follow `FileDescriptor.OpenOptions` (`description` is `@inline(never)`).
+- All API is `@_alwaysEmitIntoClient`, except `SocketDescriptor.init(_:)` and the `description` and `debugDescription` properties, which follow `FileDescriptor.OpenOptions`.
 - New API is `@available(System 199, *)` until a release is assigned.
 - Every constant and option-name type is a `@frozen` struct with a `CInt` raw value on every platform, Windows included, nested in `SocketDescriptor`.
 
@@ -710,7 +710,7 @@ extension SocketDescriptor {
 }
 ```
 
-The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows. If a later Darwin SDK adds `SOCK_CLOEXEC` and the related flags, Darwin gets those members then, marked `@available` for the OS release that adds them, as `PipeOptions` is marked for macOS 27.
+The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows.
 
 On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
 
@@ -1454,11 +1454,11 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Types and members that exist only on some platforms
 
-A type that appears in a cross-platform signature exists on every platform. `OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` doesn't exist on Linux. (`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
+`OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. (`accept(options:)` is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
-A type that appears in no signature exists only where it applies. `LocalOption` is declared only where its level exists: the `local` level has no per-level calls, and `OptionLevel.local` needs `#if` anyway, so an empty type would buy no portable code. Adding a platform later is additive; removing one isn't.
+`LocalOption` exists only on Darwin and FreeBSD, where its level does. It appears in no operation's signature, and `OptionLevel.local` needs `#if` anyway, so declaring it empty elsewhere would buy no portable code.
 
-A member with no effect on one platform stays when dropping it would force portable code into `#if`. On Windows, `OpenOptions.closeOnExec` has no further effect, because `open` already creates sockets that child processes don't inherit, and keeping it lets the same call compile everywhere. `MessageFlags.noSignal` is different: on Windows its value would be 0, and a zero member of an option set is contained in every value, so it's unavailable there.
+`MessageFlags.noSignal` is unavailable on Windows. Its value there would be 0, and a zero member of an option set is contained in every value.
 
 ### `routing` on Linux
 
@@ -1516,7 +1516,7 @@ Leaving `WSAStartup` to the caller, as C does, means every adopter has to rememb
 
 Except `LocalOption` and `Win32.SocketError`, this proposal's types exist on every supported platform except WASI; individual members vary as listed below.
 
-Members generally exist where the platform's headers define them and its shipped kernel, with stock loadable modules, supports them. Where a platform gives a member a different meaning, or doesn't support it, it's usually left out there.
+Members generally exist where the platform defines and supports them. Where a platform gives a member a different meaning, or doesn't support it, it's usually left out there.
 
 #### Constants not available everywhere
 
