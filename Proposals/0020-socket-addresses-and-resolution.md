@@ -654,7 +654,6 @@ System parses and prints addresses itself, in Swift, without `inet_pton`, `inet_
 | `IPv6.init?(_:port:)` | an `IPv6.Address` string, optionally followed by `%zone` (RFC 4007 section 11). A decimal zone is the scope ID (at most `UInt32.max`). Any other zone is an interface name, looked up with `NetworkInterface(named:)`; `nil` if not found. An empty zone is rejected. | `getaddrinfo(AI_NUMERICHOST)` with a zone |
 | `IPv4.description`, `IPv6.description`, `SocketAddress.description` | as in **`SocketAddress`** (zone always numeric) | |
 
-- Divergence facts for the motivation: `inet_pton(AF_INET, "010.1.1.1")` is accepted by Darwin, OpenBSD and Android and rejected by glibc, musl and FreeBSD.
 
 There's no `ExpressibleByStringLiteral` in this proposal; see **Future directions**.
 
@@ -823,7 +822,7 @@ Notes:
 - **Results are an owning array.** System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW`) before returning, on success and failure alike. No C memory escapes.
 - **Strings:** Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` containing a NUL throws `.unknownName` before any lookup.
 - **Buffers:** `reverseLookup` always requests both host and service, into 1025- and 32-byte buffers (`NI_MAXHOST`, `NI_MAXSERV`; musl and OpenBSD define smaller maxima). bionic's `size_t` buffer lengths are hidden. `reverseLookup` returns non-optional strings: without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
-- **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only. glibc, musl, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes `ResolutionFlags(rawValue: 0x1000_0000)`, the value of `AI_UNUSABLE`, which is a known constant not included. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
+- **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only. glibc, musl, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes Darwin's `AI_UNUSABLE` through `ResolutionFlags(rawValue:)`. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
 - **Blocking:** both calls block, possibly for seconds, and can't be cancelled. They're thread-safe. They take no `retryOnInterrupt`, because they don't fail with `EINTR`. Run them off latency-sensitive threads (swift-nio offloads to a dispatch queue).
 
 `ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family.
@@ -908,9 +907,7 @@ public struct AddressResolutionError: RawRepresentable, Error, Sendable, Hashabl
 #endif
 ```
 
-On Windows, these lookup codes are added to `Win32.SocketError`, so `catch AddressResolutionError.unknownName` compiles and matches on every platform (`addressFamilyNotSupported` and `socketTypeNotSupported` already exist there):
-
-Declared in [SYS-0019](0019-socket-descriptor.md) on `Win32.SocketError`: `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
+On Windows, `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)) has the lookup codes, so `catch AddressResolutionError.unknownName` compiles and matches on every platform: `addressFamilyNotSupported`, `socketTypeNotSupported`, `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
 
 Notes:
 
@@ -936,7 +933,7 @@ Addresses:
 - Every type maps one-to-one onto a Winsock struct. `SocketAddress` stores `SOCKADDR_STORAGE` (128 bytes); the family is a 16-bit `ADDRESS_FAMILY`; there's no `sa_len`.
 - `in_addr` is a union (`S_un.S_addr`), `in6_addr` is `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
 - `sockaddr_un` comes from `afunix.h`. `AF_UNIX` needs Windows 10 version 1803 or later, stream sockets only. Same 108-byte `sun_path`, no `sun_len`.
-- `FilePath` is UTF-16 on Windows, and the path is converted to UTF-8 for `sun_path`, which Windows reads as a UTF-8 path. Windows accepts abstract addresses and does not autobind (Microsoft's AF_UNIX announcement, 2017; not re-tested on current builds).
+- `FilePath` is UTF-16 on Windows, and the path is converted to UTF-8 for `sun_path`, which Windows reads as a UTF-8 path. Windows accepts abstract addresses and does not autobind.
 
 Text forms:
 
@@ -960,7 +957,6 @@ Errors:
 - `AddressResolutionError` is `Win32.SocketError`: the `EAI_*` codes are Winsock codes, and the calls' other failures (`WSANOTINITIALISED`, a `WSAStartup` failure) are too.
 - `description` uses `FormatMessageW`, never `gai_strerrorA`, which Microsoft documents as not thread-safe.
 - `.system`, `.bufferOverflow`, `systemError` and `init(systemError:)` are Unix only.
-- The implementation uses `WSANO_DATA`, not the `EAI_NODATA` macro, which mingw and the Windows SDK define differently.
 
 ## Source compatibility
 
@@ -984,7 +980,6 @@ Some resolution flags exist only on some platforms (see **Platform availability*
 - **`Codable`** on the address types: adding it later is compatible (`Stat` isn't `Codable` either).
 - **Skipping the host or service in `reverseLookup`** (saves an `/etc/services` lookup): additive later.
 - **vsock and Hyper-V addresses:** not planned for now.
-- **Ownership:** Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
 ## Alternatives considered
 
@@ -999,11 +994,9 @@ Address design:
 - **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. Kept, as the plain name for the concept.
 - **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and Foundation has a `Host` class; `IPv4Address` clashes with Network.framework.
 - **`IPv6` equality on address and port only:** lost because the scope ID matters for link-local routing.
-- **`Unix` storing a `String`:** replaced by `FilePath`, following released System.
 - **`Unix.maxPathLength` of 104 or 108:** lost because OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
 - **Adding Linux abstract names to `Unix` now:** lost because `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.
 - **`withUnsafePointer` only:** lost; a mutable twin allows in-place edits, and `init(unsafeUninitializedCapacity:)` fills from a C call.
-- **Zeroing the address in `withUnsafeMutablePointer`:** lost; it broke in-place edits. Filling from a C call uses `init(unsafeUninitializedCapacity:)`, which zeroes first.
 - **`Codable` address types:** left out, as `Stat` isn't; adding it later is compatible.
 
 Text forms:
@@ -1048,7 +1041,6 @@ Names:
 
 - **`CInterop.SockLen` and `CInterop.SAFamily`:** lost to `SocketLength` and `AddressFamily`, released `CInterop`'s descriptive style.
 - **A `get` prefix (`NetworkInterface.getName()`):** lost; released System has none.
-- **A top-level Windows error type (`Win32SocketError`):** lost to the nested `Win32.SocketError`.
 
 ## Appendix
 
@@ -1128,7 +1120,6 @@ Resolution error codes:
 | `system` | `EAI_SYSTEM` | 11 | -11 | -11 | not available |
 | `bufferOverflow` | `EAI_OVERFLOW` | 14 (FreeBSD: `__BSD_VISIBLE`) | -12 | -14 | not available |
 
-Swift's Glibc module doesn't import `EAI_NODATA` (defined under `__USE_GNU`), so the implementation hard-codes -5.
 
 Platform facts the types rest on:
 

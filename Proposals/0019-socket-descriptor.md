@@ -41,7 +41,7 @@ This is the first of five proposals that add sockets to System:
 
 We propose adding support for socket programming to Swift System, allowing systems-level Swift programs to create, configure, and communicate over network and local sockets on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
 
-This proposal is the first step: `SocketDescriptor`, nested types for the constants that socket calls take, option levels and option names, and `SocketError`. This revision (v2) adds Windows, option levels and names, `SocketError`, and the members that later proposals in the series need.
+This proposal is the first step: `SocketDescriptor`, nested types for the constants that socket calls take, option levels and option names, and `SocketError`.
 
 Later proposals in this series cover addresses and name resolution, socket operations, messages, and socket options (see **The sockets series**).
 
@@ -1342,7 +1342,7 @@ extension Win32.SocketError {
   /// Microsoft: "Item is remote".
   public static var tooManyRemoteLevels: Self { get }
 
-  // Windows-only startup codes (names: Open question 3)
+  // Windows-only startup codes
 
   /// The corresponding C constant is `WSASYSNOTREADY`.
   public static var networkSubsystemNotReady: Self { get }
@@ -1422,7 +1422,6 @@ Windows ships in this proposal alongside Unix. Winsock follows BSD sockets close
 - `WSAStartup` must precede any Winsock call, `getaddrinfo` included, and is reference-counted with `WSACleanup`. System calls it itself, lazily, on the first call that touches Winsock (creating a socket, resolving a name, or any other Winsock call), once per process behind a thread-safe once-guard (`WSAStartup` isn't thread-safe under Wine), requesting version 2.2.
 - System never calls `WSACleanup`: process exit cleans up, and System's reference keeps Winsock started even when a caller pairs its own `WSAStartup` and `WSACleanup`.
 - A startup failure throws its error as `Win32.SocketError` from the call that triggered it. A failure is remembered: every later Winsock call throws the same error, with no retry (Go's `sync.OnceFunc` does the same; Rust's standard library instead tries again on the next call). There is no public API. A call on an adopted `SOCKET` runs the same once-guard.
-- Startup and linkage are per-platform hooks, not Windows special cases. A future platform whose socket layer needs initialization or a link library (for example lwIP) supplies its own.
 
 ## Source compatibility
 
@@ -1446,11 +1445,11 @@ Here's what comes next, in this series and beyond:
 - Socket operations, including non-blocking mode ([SYS-0021](0021-socket-operations.md)).
 - Socket options: raw get and set per level, and typed option accessors ([SYS-0023](0023-socket-options.md)).
 - Messages: `sendmsg`, `recvmsg`, ancillary data, batch send and receive ([SYS-0022](0022-socket-messages.md)).
-- `isInheritable()` and `setInheritable(_:)` on the Windows `SocketDescriptor`, as SYS-0011 drafts for `Win32.FileHandle`, for passing a socket to a child through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
+- `isInheritable()` and `setInheritable(_:)` on the Windows `SocketDescriptor`, as [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) proposes for `Win32.FileHandle`, for passing a socket to a child through `PROC_THREAD_ATTRIBUTE_HANDLE_LIST`.
 - A wrapper for `WSADuplicateSocketW`, for sharing a socket with another process.
 - An opt-in for Windows sockets that are inheritable from the moment they're created, if a need appears.
 - Separate efforts: `IORing` socket requests, file control (`fcntl`), ownership.
-- Not planned for now: readiness polling, vsock and Hyper-V addresses, `TCP_INFO`-style typed structs, `sendfile`/`TransmitFile`, overlapped I/O (`AcceptEx`, `ConnectEx`), WASI.
+- Not planned for now: readiness polling, vsock and Hyper-V addresses, `TCP_INFO`-style typed structs, `sendfile`/`TransmitFile`, overlapped I/O (`AcceptEx`, `ConnectEx`).
 
 ### WASI
 
@@ -1496,7 +1495,7 @@ We considered making `SocketDescriptor` `~Copyable`. We instead propose a copyab
 
 The benefit of a noncopyable descriptor is that the compiler prevents double close and use-after-close. These bugs are dangerous because a closed descriptor's number can be reused immediately by an unrelated `open`, `socket`, or `accept`, so a stale descriptor silently refers to the wrong resource.
 
-However, descriptors in the general case do not have lifetimes that can be statically modeled with non-copyable types. The OS manages descriptor lifetimes dynamically, through explicit calls such as `dup` and `close` and by passing descriptors between processes. A noncopyable type can express only a subset of these lifetimes: it defines out some bugs, but it also defines out important and plausible uses. For example, I/O code may keep the same descriptor in several places at once, such as an event loop's registry and a connection object. Some descriptors (e.g. received by C code), may have no clear owner in the program at all.
+However, descriptors in the general case do not have lifetimes that can be statically modeled with non-copyable types. The OS manages descriptor lifetimes dynamically, through explicit calls such as `dup` and `close` and by passing descriptors between processes. A noncopyable type can express only a subset of these lifetimes: it defines out some bugs, but it also defines out important and plausible uses. For example, I/O code may keep the same descriptor in several places at once, such as an event loop's registry and a connection object. Some descriptors, such as those received from C code, may have no clear owner in the program at all.
 
 System's lifetime support facilities should be an opt-in to greater-but-constrained safety, not an opt-out that removes all the other guards. With only a noncopyable `SocketDescriptor`, code that doesn't fit a statically-linear lifetime model would drop down to the raw `CInt`, giving up System's strong types, `Errno` errors, and `EINTR` retry along with lifetime checking.
 
@@ -1627,7 +1626,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `SocketOption.noSigPipe` | yes | no | no | yes | no | no | |
 | `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | OpenBSD's struct has a different field order |
 | `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
-| `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | until a Windows test shows `TCP_MAXSEG` works. OpenBSD: set only lowers it |
+| `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | OpenBSD: set only lowers it |
 | `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
 | `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
 | `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |

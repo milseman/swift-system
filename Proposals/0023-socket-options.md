@@ -16,7 +16,7 @@
 
 ## Introduction
 
-This proposal is the fifth in the sockets series. It was split from socket operations ([SYS-0021](0021-socket-operations.md)), and is reviewed in parallel with it. It adds getting and setting socket options: `Bool` and integer forms per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
+This proposal is the fifth in the sockets series. It is reviewed in parallel with socket operations ([SYS-0021](0021-socket-operations.md)). It adds getting and setting socket options: `Bool` and integer forms per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
 
 The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption` and `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md)'s types; this proposal adds the calls that read and write them.
 
@@ -529,14 +529,10 @@ This feature can be freely adopted and un-adopted in source code without affecti
 ## Alternatives considered
 
 Option get and set:
-- **The generic `T` form** (including an `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option (compile-tested).
-- **`unsafeSocketOption(_:as:)` and per-level `unsafe` getters**: removed with the generic forms.
-- **A `T: BinaryInteger & BitwiseCopyable` overload beside the generic setter**: lost with the generic forms; it existed only to win overload resolution against them.
-- **A distinct label for a generic setter (`toBytesOf:`)**: lost; the bytes forms cover it.
+- **The generic `T` form** (including an `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option.
 - **Bytes only, no typed forms**: lost; every flag and count would need hand encoding at each platform's width (swift-nio sends an 8-byte `Int` on glibc Linux).
 - **Throwing instead of trapping** for non-integer options and values that don't fit: lost; both are programming errors, as in `CInt(x)`, and `SocketError` carries only what the system reports.
 - **A debug-only check for non-integer options**: lost; release builds would send an `int` where the kernel expects a struct, and Windows accepts an integer timeout, so code would work there and fail elsewhere.
-- **A safe generic getter under `as:`**: lost to the reserved `loading:`; it is ambiguous with the integer getter for `Int` and `UInt8` (compile-tested).
 - **One overloaded option call for all levels**: lost; some names exist at two levels (`.multicastLoop`).
 - **Passing `Int` options at Swift's width**: lost; an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
 - **Typed calls for the `local` and `mptcp` levels**: lost; their options are get-only structs.
@@ -582,7 +578,6 @@ Multicast:
 - **`multicastTimeToLive()` and `multicastHops()`, without a family prefix**: lost to `ipv4MulticastTimeToLive()` and `ipv6MulticastHops()`, matching the family prefix the loop and interface accessors have.
 
 Scope:
-- **Keeping options in the operations pitch**: lost; options are most of the declarations and most of the memory-safety questions, so they're reviewed on their own, in parallel with [SYS-0021](0021-socket-operations.md).
 
 Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 

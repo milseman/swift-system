@@ -234,7 +234,7 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> SocketDescriptor
 
-  #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)  // where accept4 exists; Darwin from macOS 27 if its SDK has it
+  #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)  // where the OS has accept4
   /// Accepts a connection, applying `options` atomically. The corresponding C function is `accept4`.
   public func accept(
     options: OpenOptions,
@@ -601,11 +601,10 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 ## Alternatives considered
 
 - **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
-- **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform (second-`connect` table).
-- **`retryOnInterrupt` left off `bind`, with the rule restated as "operations POSIX lists with `EINTR`"**: lost; Linux (`mutex_lock_interruptible`) and FreeBSD (`V_PCATCH`) `AF_UNIX` binds can fail with `EINTR`, and released System's `stat` and `duplicate` take it though POSIX lists no `EINTR`.
+- **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform.
+- **`retryOnInterrupt` only on operations POSIX lists with `EINTR`**: lost; `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, and released System's `stat` and `duplicate` take it though POSIX lists no `EINTR`.
 - **`accept(options:)` as `accept` plus `fcntl`/`ioctlsocket` where `accept4` is missing**: lost; not atomic, and silently mapping one onto the other hides that inheritance differs by platform. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
 - **`accept(options:)` available everywhere, calling plain `accept` where `accept4` is missing**: lost; on Darwin the set's members express only `[]`, but on Windows a mismatch with the listener's inheritance needs `SetHandleInformation` after accepting, which isn't atomic, and released System doesn't emulate `dup3`.
-- **`accept(options:)` unavailable on Darwin and Windows whatever their SDKs add**: lost; `duplicate(as:options:)` is available on Darwin from macOS 27, where `dup3` arrived.
 - **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: shipped System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
 - **Non-throwing would-block variants returning `nil`** (swift-nio's shape): typed throws already make `.wouldBlock` allocation-free, and `FileDescriptor.read` throws.
 - **A helper that finishes a non-blocking `connect`**: it needs readiness polling, which is out of scope.
@@ -666,7 +665,7 @@ Members not available everywhere:
 | Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
 |---|---|---|---|---|---|---|---|
 | `pair(_:_:protocol:options:)` | yes | yes | yes | yes | yes | no | Winsock has no `socketpair` |
-| `accept(options:)`, `accept(client:options:)` and its pointer form | from macOS 27 if its SDK has `accept4` (unverified) | yes | yes | yes | yes | no | `accept4` |
+| `accept(options:)`, `accept(client:options:)` and its pointer form | no | yes | yes | yes | yes | no | `accept4` |
 | `isNonBlocking()` | yes | yes | yes | yes | yes | no | Windows can't report the mode |
 | `readableByteCount()`, `isAtOutOfBandMark()` | no | no | no | no | no | yes | Windows `ioctlsocket` |
 

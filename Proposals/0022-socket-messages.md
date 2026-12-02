@@ -859,7 +859,7 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 }
 ```
 
-`IPv4PacketInfo.destination` is named for its role. Both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do; without one, `appendIPv6PacketInfo` couldn't be called outside System. `ExplicitCongestionNotification` covers IPv4 and IPv6 alike. The doc comments note the descriptor-passing hazards collected in the Appendix.
+Both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do. `ExplicitCongestionNotification` covers IPv4 and IPv6 alike.
 
 ### Batches
 
@@ -980,11 +980,11 @@ extension CInterop.MMsgHdr {
 
 `MMsgHdr` is System's own struct, because the C library doesn't always export `struct mmsghdr`; its `msg_len` type differs per platform. The Swift-named members let callers that build headers by hand (swift-nio, under `MemberImportVisibility`) drop the C import; pointer-typed members are `@unsafe`. System doesn't redeclare `init()` on a C struct, which would be ambiguous in files that also import the C module.
 
-### Additions to SYS-0019's types
+### Related flags and options
 
-Declared in [SYS-0019](0019-socket-descriptor.md): `MessageFlags.waitForOne` (`MSG_WAITFORONE`); `IPOption.receiveDestinationAddress` (`IP_RECVDSTADDR`), `.receiveInterface` (`IP_RECVIF`), `.receiveExplicitCongestionNotification` (`IP_RECVECN`, Windows); `IPv6Option.receiveExplicitCongestionNotification` (`IPV6_RECVECN`, Windows).
+Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `MessageFlags.waitForOne` (`MSG_WAITFORONE`); `IPOption.receiveDestinationAddress` (`IP_RECVDSTADDR`), `.receiveInterface` (`IP_RECVIF`), `.receiveExplicitCongestionNotification` (`IP_RECVECN`, Windows); `IPv6Option.receiveExplicitCongestionNotification` (`IPV6_RECVECN`, Windows).
 
-These additions are for System's own typed API, which uses them. `SO_TIMESTAMPNS` is left out: no adopter uses it, and the typed API doesn't need it; the `rawTimestamp` decoder still reads `SCM_TIMESTAMPNS` if a caller enables it through the raw option call.
+`SO_TIMESTAMPNS` isn't included; the `rawTimestamp` decoder still reads `SCM_TIMESTAMPNS` if a caller enables it through the raw option call.
 
 ### Descriptions
 
@@ -1029,8 +1029,7 @@ Lags or never ships:
 
 Facts:
 - Truncation is an error on Windows (`WSAEMSGSIZE`); `receiveMessage` turns it into a normal result whose flags include `.dataTruncated` and/or `.controlTruncated`, as on Unix. `receive(intoBuffers:)` keeps throwing.
-- `WSARecvMsg` is looked up once per process on the first `receiveMessage`, and cached; this assumes every datagram socket uses the in-box TCP/IP provider.
-- `WSASendMsg` is exported from Ws2_32.dll, but its documentation also says to obtain it at run time; if a provider needs that, System switches without an API change.
+- `WSARecvMsg` is looked up once per process and cached.
 - Like every Winsock call, these run [SYS-0019](0019-socket-descriptor.md)'s once-per-process startup guard; on a socket System opened, it does nothing.
 
 > TODO: verify `peek` works with `WSARecvMsg` on System's overlapped sockets called without an overlapped structure.
@@ -1068,7 +1067,6 @@ Members exist only where the platform supports them (see **Platform availability
 - **`sendmsg`/`recvmsg` as Swift names.** Lost: released System spells out names (`FileDescriptor.read`).
 - **A single `CInt` raw value for the message type** ([SYS-0019](0019-socket-descriptor.md)'s constant-type shape). Lost: type numbers collide across levels (Linux `SCM_RIGHTS` and `IP_TOS` are both 1).
 - **A `level: ProtocolID` and `type: CInt` pair on each message.** Lost: option names are per-level types, so the pair is one `AncillaryMessageType`.
-- **`appendMessage(level:type:...)` with `rethrows` and `removeAll()`.** Lost to `appendMessage(_:...)` with typed throws and `removeAll(keepingCapacity:)`.
 - **Only an owning buffer, or only an unsafe view.** Lost: the owning copy-on-write buffer serves the safe calls, and the view serves memory System doesn't own (header-level calls, batches, `IORing`).
 - **Calling the C `CMSG_*` macros.** Lost: Swift doesn't import them, and they disagree at the edges across libcs.
 - **Stopping iteration at a truncated message.** Lost: on Darwin it would leak descriptors already installed.
@@ -1081,7 +1079,6 @@ Members exist only where the platform supports them (see **Platform availability
 - **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import (85 of swift-nio's references).
 - **An `init()` on the C structs.** Lost: it would be ambiguous beside the C module's own in files that import both.
 - **`isTruncated` as the portable truncation test.** Lost: Linux and FreeBSD never set it; `.controlTruncated` is the portable test.
-- **Shipping a Windows `timestampCounter` decoder and message type now.** Not chosen: enabling it needs `WSAIoctl` with `SIO_TIMESTAMPING`, which System doesn't wrap; the counter's unit depends on whether it is `QueryPerformanceCounter` time or the network adapter's clock; and no package we checked reads it. Adding it later is additive; raw access works meanwhile through `AncillaryMessageType(level:rawValue:)`.
 - **Emulating batches on Darwin and Windows.** Lost: emulation hides the per-message system call the batch exists to avoid; Darwin's own batch calls are private.
 - **A timeout parameter on `receiveMessages`.** Lost: `recvmmsg` can't bound the wait for the first datagram.
 - **Safe span forms of vectored I/O.** Lost: `RawSpan` can't be an array element.
@@ -1198,7 +1195,7 @@ Descriptor passing:
 - **Darwin leaks every passed descriptor on a receive with no control buffer**: plain `receive`/`recv`/`read`, `receive(intoBuffers:)`, `receiveMessage` without `ancillary:`, and `receiveMessage` with a zero-capacity ancillary buffer.
 - Linux installs only the descriptors that fit, releases the rest, sets `MSG_CTRUNC`, and rewrites `cmsg_len`. FreeBSD copies whole control messages while they fit and closes the rest. OpenBSD fails with `EMSGSIZE` and discards them.
 - On `.controlTruncated`, call `closeReceivedDescriptors()`; on Darwin that still can't reach descriptors that didn't fit. Reserve with `space(forDescriptorCount:)` for the most descriptors a peer may send.
-- **Darwin has no `MSG_CMSG_CLOEXEC`** (through macOS 26): received descriptors arrive without close-on-exec, a race with fork and exec. No workaround before the separate file-control effort.
+- **Darwin has no `MSG_CMSG_CLOEXEC`**: received descriptors arrive without close-on-exec, a race with fork and exec. No workaround before the separate file-control effort.
 - **Peek with rights:** Darwin zeroes the payload; FreeBSD copies kernel pointers instead of descriptors; Linux duplicates real descriptors, which must be closed; OpenBSD omits the message. `descriptors` returns `nil` and `closeReceivedDescriptors()` skips rights messages after a Darwin or FreeBSD peek.
 - **One owner per descriptor.** Copies of a buffer share descriptor numbers; close through one copy only, and don't call `closeReceivedDescriptors()` after adopting numbers from `descriptors`.
 - **OpenBSD `AF_UNIX`** accepts exactly one control message, of type `SCM_RIGHTS`, per send; System doesn't merge rights messages, so pass every descriptor in one `append(descriptors:)` call.
