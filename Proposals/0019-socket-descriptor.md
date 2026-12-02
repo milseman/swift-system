@@ -6,9 +6,9 @@
 * Status: **Draft** (skeleton; prose to come)
 * Implementation: TBD
 * Review: ([pitch, v1](https://forums.swift.org/t/pitch-socketdescriptor/90148))
-* Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) (`Win32Error`) and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Win32 handles), Jonathan Flat's Win32 proposals in apple/swift-system#392, for the `Win32` namespace and `Win32Error`
+* Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md), [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) ([apple/swift-system#392](https://github.com/apple/swift-system/pull/392))
 
-> Outline notes marked TODO cite the spec by section ("spec §N"); the citations go when the prose is written.
+> Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal and SYS-0020 to SYS-0023; see **The sockets series** below.
 
 #### Revision history
 
@@ -24,7 +24,6 @@
   * Notes minimum versions and kernel modules: `vsock` and `noSignal` need macOS 11 on Darwin; `keyManagement` needs a kernel module on FreeBSD and Linux; `receivedDescriptorsCloseOnFork` and `closeOnFork` need FreeBSD 15.0 or OpenBSD 7.8.
   * Records that there is no `invalid` socket constant.
   * Declares `fileDescriptor`, `init(_:)` and `init(unchecked:)` unavailable on Windows, with a message.
-  * > TODO (prose): confirm the final v2 change list against the published diff.
 
 ## The sockets series
 
@@ -68,7 +67,7 @@ The full API spec, [sockets-spec.md](sockets-spec.md), is the source of truth fo
 
 ## Proposed solution
 
-> TODO (prose): one paragraph naming `SocketDescriptor`; the six constant types (`Domain`, `ConnectionType`, `ProtocolID`, `OpenOptions`, `MessageFlags`, `ShutdownKind`); `OptionLevel` and the seven option-name types; and `SocketError`. Operations, addresses, option get and set, and messages come in later pitches (spec "Pitch views").
+> TODO (prose): one paragraph naming `SocketDescriptor`; the six constant types (`Domain`, `ConnectionType`, `ProtocolID`, `OpenOptions`, `MessageFlags`, `ShutdownKind`); `OptionLevel` and the seven option-name types; and `SocketError`. Operations, addresses, option get and set, and messages come in later pitches ([spec "Pitch views"](sockets-spec.md#pitch-views)).
 
 ## Detailed design
 
@@ -78,7 +77,7 @@ See the **Appendix** for a table of Swift API to C mappings.
 - New API is `@available(System 199, *)` until a release is assigned.
 - Every constant and option-name type is a `@frozen` struct with a `CInt` raw value on every platform, Windows included, nested in `SocketDescriptor`.
 
-### SocketDescriptor
+### `SocketDescriptor`
 
 ```swift
 /// A socket descriptor.
@@ -129,7 +128,7 @@ public struct SocketDescriptor: RawRepresentable, Sendable, Hashable, Codable {
 
 There is no `invalid` constant (see **Alternatives considered**).
 
-### Domain
+### `Domain`
 
 ```swift
 extension SocketDescriptor {
@@ -209,7 +208,7 @@ extension SocketDescriptor {
 }
 ```
 
-### ConnectionType
+### `ConnectionType`
 
 ```swift
 extension SocketDescriptor {
@@ -251,7 +250,7 @@ extension SocketDescriptor {
 }
 ```
 
-### ProtocolID
+### `ProtocolID`
 
 ```swift
 extension SocketDescriptor {
@@ -310,7 +309,7 @@ extension SocketDescriptor {
 }
 ```
 
-### MessageFlags
+### `MessageFlags`
 
 ```swift
 extension SocketDescriptor {
@@ -392,7 +391,7 @@ extension SocketDescriptor {
 }
 ```
 
-### ShutdownKind
+### `ShutdownKind`
 
 ```swift
 extension SocketDescriptor {
@@ -420,7 +419,7 @@ extension SocketDescriptor {
 }
 ```
 
-### OpenOptions
+### `OpenOptions`
 
 ```swift
 extension SocketDescriptor {
@@ -461,9 +460,9 @@ extension SocketDescriptor {
 
 The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows. Darwin's empty set is checked through macOS 26 only: macOS 27 added `dup3` and `pipe2`, and whether its SDK also has `SOCK_CLOEXEC`, `SOCK_NONBLOCK`, `SOCK_CLOFORK` and `MSG_CMSG_CLOEXEC` is unverified. If it does, Darwin gets those members from macOS 27, as `PipeOptions` did.
 
-> Note: `closeOnExec` on Windows is flagged for review with Windows experts, or for a separate Windows discussion if one spins off. Also for them: should `open` with no `options:` be non-inheritable on Windows, as released `FileDescriptor.pipe()` is and as Rust's std always does? Until they answer, `[]` means inheritable.
+> Note: `closeOnExec` on Windows is for review by Windows experts. Also for them: should `open` with no `options:` be non-inheritable on Windows, as released `FileDescriptor.pipe()` is and as Rust's std always does? Until then, `[]` means inheritable.
 
-### OptionLevel
+### `OptionLevel`
 
 ```swift
 extension SocketDescriptor {
@@ -521,7 +520,7 @@ Option names are unique only within a level, so there is one name type per level
 
 > TODO (prose): the option-name types have the constant types' conformances and exist on every platform, empty where their level doesn't exist, as `OpenOptions` is.
 
-#### SocketOption
+#### `SocketOption`
 
 ```swift
 extension SocketDescriptor {
@@ -653,7 +652,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### TCPOption
+#### `TCPOption`
 
 ```swift
 extension SocketDescriptor {
@@ -710,7 +709,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### UDPOption
+#### `UDPOption`
 
 ```swift
 extension SocketDescriptor {
@@ -735,7 +734,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### IPOption
+#### `IPOption`
 
 ```swift
 extension SocketDescriptor {
@@ -827,7 +826,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### IPv6Option
+#### `IPv6Option`
 
 ```swift
 extension SocketDescriptor {
@@ -905,7 +904,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### LocalOption
+#### `LocalOption`
 
 ```swift
 extension SocketDescriptor {
@@ -932,7 +931,7 @@ extension SocketDescriptor {
 }
 ```
 
-#### MPTCPOption
+#### `MPTCPOption`
 
 ```swift
 extension SocketDescriptor {
@@ -952,7 +951,7 @@ extension SocketDescriptor {
 }
 ```
 
-### SocketError
+### `SocketError`
 
 ```swift
 #if os(Windows)
@@ -998,7 +997,7 @@ extension Win32Error {
 #endif
 ```
 
-Named codes. Each `WSAE*` code takes the name `Errno` uses for the same BSD code.
+Each named `WSAE*` code takes the name `Errno` uses for the same BSD code.
 
 ```swift
 #if os(Windows)
@@ -1096,7 +1095,7 @@ extension Win32.SocketError {
   /// Microsoft: "Item is remote".
   public static var tooManyRemoteLevels: Self { get }
 
-  // Windows-only startup codes (names: see Open questions, for the forum)
+  // Windows-only startup codes (names: Open question 3)
 
   /// The corresponding C constant is `WSASYSNOTREADY`.
   public static var networkSubsystemNotReady: Self { get }
@@ -1144,9 +1143,9 @@ Each constant and option-name type conforms to `CustomStringConvertible` and `Cu
 
 ### Platform availability
 
-| | Darwin | glibc | Musl | Android | FreeBSD | OpenBSD | Windows | WASI |
+| | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | WASI |
 |---|---|---|---|---|---|---|---|---|
-| This pitch | yes | yes | yes | yes | yes | yes | yes | later |
+| This pitch | yes | yes | yes | yes | yes | yes | yes | no |
 
 A member exists where the platform's headers define it and its shipped kernel, with stock loadable modules, supports it. A member whose meaning differs on a platform, or that a platform documents as ignored, is left out there.
 
@@ -1168,7 +1167,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 | `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 | `MessageFlags.waitForOne` | no | yes | yes | yes | yes | no | |
 | `OpenOptions.nonBlocking` | no | yes | yes | yes | yes | no | |
-| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later); flagged for review with Windows experts |
+| `OpenOptions.closeOnExec` | no | yes | yes | yes | yes | yes | Windows: `WSA_FLAG_NO_HANDLE_INHERIT` (Windows 7 SP1 and later); for review by Windows experts |
 | `OpenOptions.closeOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
 
 #### Constants available everywhere, with platform notes
@@ -1241,7 +1240,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 
 > TODO (prose): one opening sentence; then these facts.
 
-### SocketDescriptor
+### `SocketDescriptor`
 
 - `rawValue` is `SOCKET` (`UINT_PTR`), not `CInt`.
 - `fileDescriptor`, `init(_:)` and `init(unchecked:)` are declared `@available(Windows, unavailable, message:)`, so a call explains itself. A `SOCKET` is not a CRT file descriptor; Microsoft allows socket handles with `ReadFile`/`WriteFile` (at a cost for non-IFS providers) but says not to use `DuplicateHandle` on them; they are closed with `closesocket`; and sockets from `socket()` are overlapped, so the CRT's `read` and `write` can report completion while the kernel still owns the buffer.
@@ -1252,7 +1251,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 - Constant and option-name types keep `CInt` raw values on Windows.
 - Members unavailable on Windows: `Domain.routing`, `.keyManagement`, `.vsock`, `.packet`, `.system`, `.networkDevice`; `ConnectionType.reliablyDeliveredMessage`, `.sequencedPacketStream`; `ProtocolID.mptcp`; `MessageFlags.endOfRecord`, `.receivedDescriptorsCloseOnExec`, `.receivedDescriptorsCloseOnFork`, `.waitForOne`; `OpenOptions.nonBlocking` and `.closeOnFork`.
 - `MessageFlags.noSignal` exists on Windows with value 0 and no effect, so the same code compiles everywhere.
-- `OpenOptions.closeOnExec` maps to `WSA_FLAG_NO_HANDLE_INHERIT`, which `WSASocketW` takes to stop child processes inheriting the socket, as released `FileDescriptor.OpenOptions.closeOnExec` maps to `O_NOINHERIT`. Flagged for review with Windows experts, or for a separate Windows discussion if one spins off.
+- `OpenOptions.closeOnExec` maps to `WSA_FLAG_NO_HANDLE_INHERIT`, which `WSASocketW` takes to stop child processes inheriting the socket, as released `FileDescriptor.OpenOptions.closeOnExec` maps to `O_NOINHERIT`. For review by Windows experts.
 - Windows defines `SOCK_RDM` and `SOCK_SEQPACKET`, but no in-box provider supports `SOCK_SEQPACKET`, and only the optional Reliable Multicast provider supports `SOCK_RDM`.
 - Windows `AF_HYPERV` uses different addresses from `AF_VSOCK` and would be a separate constant.
 - `ShutdownKind` maps to `SD_RECEIVE`, `SD_SEND`, `SD_BOTH`.
@@ -1275,7 +1274,7 @@ A member exists where the platform's headers define it and its shipped kernel, w
 - Importing the Winsock module autolinks `WS2_32.Lib`. The module is `WinSDK.WinSock2` in Swift 6.1, 6.2 and 6.3 and `WinSDK.UM.WinSock2` on main; System imports `WinSDK`, so the same code builds with both, as swift-system and swift-nio already do. Importing `WinSDK` also autolinks `iphlpapi.lib`, which [SYS-0020](0020-socket-addresses-and-resolution.md)'s interface lookups need.
 - `WSAStartup` must precede any Winsock call, `getaddrinfo` included, and is reference-counted with `WSACleanup`. System calls it itself, lazily, on the first call that touches Winsock (creating a socket, resolving a name, or any other Winsock call), once per process behind a thread-safe once-guard (`WSAStartup` isn't thread-safe under Wine), requesting version 2.2.
 - System never calls `WSACleanup`: process exit cleans up, and System's reference keeps Winsock started even when a caller pairs its own `WSAStartup` and `WSACleanup`.
-- A startup failure throws its error as `Win32.SocketError` from the call that triggered it; System never asserts or exits. There is no public API.
+- A startup failure throws its error as `Win32.SocketError` from the call that triggered it; System never asserts or exits. A failure is remembered: every later Winsock call throws the same error, with no retry (Go's `sync.OnceFunc` does the same; Rust's standard library instead tries again on the next call). There is no public API. A call on an adopted `SOCKET` runs the same once-guard.
 - Startup and linkage are per-platform hooks, not Windows special cases. A future platform whose socket layer needs initialization or a link library (for example lwIP) supplies its own.
 
 ## Source compatibility
@@ -1307,9 +1306,11 @@ A member exists where the platform's headers define it and its shipped kernel, w
 
 ## Alternatives considered
 
+In the lists below, "Lost" introduces why an alternative wasn't chosen.
+
 > TODO (prose): narrative for each item below.
 
-### Extension on FileDescriptor
+### Extension on `FileDescriptor`
 
 - Socket operations directly on `FileDescriptor`. Lost: namespace pollution, no type safety (`listen()` on a regular file), and no documented intent.
 
@@ -1321,9 +1322,9 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 - `OpenOptions` as `SocketFlags`, `CreationOptions` or `TypeFlags`. Lost: `OpenOptions` follows `FileDescriptor.OpenOptions`, `PipeOptions` and `DuplicateOptions`, named for the call that takes them.
 - `ConnectionType` as `Style`, `Semantics`, `Kind` or `SocketType`. Lost: `SocketType` repeats `Socket` inside `SocketDescriptor`; `ConnectionType` is the name earlier drafts used.
-- `SocketOption` repeats "Socket" inside `SocketDescriptor`. Kept: the January pitch's name.
-- `SocketOption.dontRoute` (January). Renamed `doNotRoute`, to match `MessageFlags.doNotRoute`.
-- `MessageFlags.none` (January). Dropped; `[]` instead, following released System.
+- `SocketOption` repeats "Socket" inside `SocketDescriptor`. Kept: the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name.
+- `SocketOption.dontRoute` (January draft). Renamed `doNotRoute`, to match `MessageFlags.doNotRoute`.
+- `MessageFlags.none` (January draft). Dropped; `[]` instead, following released System.
 - `IPOption.dontFragment` and `UDPOption.segment`. Renamed `doNotFragment`, to match the posted `doNotRoute`, and `segmentSize`, naming the value's role.
 
 ### `OpenOptions` unavailable on Darwin
@@ -1340,15 +1341,15 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### An `invalid` socket constant
 
-- Lost: `FileDescriptor` has no sentinel, and SYS-0011 (Jonathan Flat's Win32 handle proposal, apple/swift-system#392) rejects `.invalid` because every operation on it would fail. Calls that return a socket throw instead.
+- Lost: `FileDescriptor` has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Jonathan Flat's Win32 handle proposal, [apple/swift-system#392](https://github.com/apple/swift-system/pull/392)) rejects `.invalid` because every operation on it would fail. Calls that return a socket throw instead.
 
 ### One option-name type for all levels
 
-- A single option type, as the January pitch's raw `getOption(_:_:)` takes a level and a bare `CInt`. Lost: option names are unique only within a level, so each name type implies its level.
+- A single option type, as the January draft's raw `getOption(_:_:)` takes a level and a bare `CInt`. Lost: option names are unique only within a level, so each name type implies its level.
 
 ### One member per platform spelling
 
-- Separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, `IP_DONTFRAG` and `IP_DONTFRAGMENT`. Lost: where the option means the same thing, one member maps per platform, as `ProtocolID.ipv4` and January's `keepAliveIdle` do.
+- Separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, `IP_DONTFRAG` and `IP_DONTFRAGMENT`. Lost: where the option means the same thing, one member maps per platform, as `ProtocolID.ipv4` and the January draft's `keepAliveIdle` do.
 
 ### More option names
 
@@ -1380,7 +1381,7 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Value-preserving conversions between `Win32.SocketError` and `Win32Error`
 
-- Lost to bit-pattern conversions: `Win32Error.rawValue` is a `DWORD`, and a value-preserving conversion to `CInt` traps at or above `0x80000000`, which includes SYS-0010's synthesized codes.
+- Lost to bit-pattern conversions: `Win32Error.rawValue` is a `DWORD`, and a value-preserving conversion to `CInt` traps at or above `0x80000000`, which includes [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)'s synthesized codes.
 
 ### A top-level Windows error type
 

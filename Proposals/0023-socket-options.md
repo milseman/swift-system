@@ -1,26 +1,26 @@
 # Socket Options for Swift System
 
 * Proposal: [SYS-0023](0023-socket-options.md)
-* Authors: [Michael Ilseman](https://github.com/milseman)
+* Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
 * Status: **Draft** (skeleton; prose to come)
 * Implementation: TBD
 * Review: TBD
-* Depends on: [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors for Swift System; option names), [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution: `SocketAddress.IPv4.Address`, `IPv6.Address` and `NetworkInterface`, which the multicast accessors take)
+* Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
 
-> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch) and the title of [SYS-0020](0020-socket-addresses-and-resolution.md).
+> Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal.
 
-> Outline notes marked TODO cite the spec by section ("spec §N"); the citations go when the prose is written.
+> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
 
 * **v1** Initial version
 
-> TODO (prose): the option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption`, `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md) types, carried in [SYS-0019](0019-socket-descriptor.md) v2; this pitch adds the calls that read and write them. Reviewed in parallel with [SYS-0021](0021-socket-operations.md).
-
 ## Introduction
 
 > TODO (prose): 2 to 4 sentences. Fifth pitch in the sockets series, split from socket operations ([SYS-0021](0021-socket-operations.md)) and reviewed in parallel with it. Getting and setting socket options: `Bool` and integer get/set per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
+
+> TODO (prose): the option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption`, `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md) types, carried in [SYS-0019](0019-socket-descriptor.md) v2; this pitch adds the calls that read and write them. Reviewed in parallel with [SYS-0021](0021-socket-operations.md).
 
 ## Motivation
 
@@ -38,11 +38,11 @@
 
 ## Proposed solution
 
-> TODO (prose): one paragraph. One get/set family per option level (`socketOption`, `tcpOption`, `udpOption`, `ipOption`, `ipv6Option`): typed `Bool` and integer forms converted through a per-option width table, and a bytes escape hatch (`RawSpan` in, `OutputRawSpan` out, plus pointer overloads); a raw `(level, name)` form over bytes; typed accessors for timeouts, linger, pending error, peer credentials and multicast. No generic forms.
+> TODO (prose): one paragraph. One get/set family per option level (`socketOption`, `tcpOption`, `udpOption`, `ipOption`, `ipv6Option`): typed `Bool` and integer forms converted through a per-option width table, and a bytes escape hatch (`RawSpan` in, `OutputRawSpan` out, plus pointer overloads); a raw `(level, name)` form over bytes; typed accessors for timeouts, linger, pending error, peer credentials and multicast. No generic forms over arbitrary `T`; the integer forms are generic over `BinaryInteger`.
 
 ## Detailed design
 
-> TODO (prose): all API is `@_alwaysEmitIntoClient`; every call `throws(SocketError)`. Calls are per level, not one overloaded name, because some option names exist at two levels (`.multicastLoop` is on both `IPOption` and `IPv6Option`). Struct-valued options go through the typed accessors or the bytes forms ([spec §9](sockets-spec.md#9-option-getset-p5-settled-values-that-dont-fit-trap-for-now)). New API is `@available(System 199, *)` until a release is assigned; span-taking entries add the standard library's span availability.
+> TODO (prose): all API is `@_alwaysEmitIntoClient`; every call `throws(SocketError)`. Calls are per level, not one overloaded name, because some option names exist at two levels (`.multicastLoop` is on both `IPOption` and `IPv6Option`). Struct-valued options go through the typed accessors or the bytes forms ([spec §9](sockets-spec.md#9-option-getset-p5-settled-values-that-dont-fit-trap-for-now)). New API is `@available(System 199, *)` until a release is assigned; span-taking and `Duration`-taking entries add the standard library's availability for those types. The multicast accessors take [SYS-0020](0020-socket-addresses-and-resolution.md)'s `SocketAddress.IPv4.Address`, `IPv6.Address` and `NetworkInterface`.
 
 ### Get and set per level
 
@@ -152,7 +152,7 @@ extension SocketDescriptor {
 }
 ```
 
-> TODO (prose): the width table ([spec §9](sockets-spec.md#9-option-getset-p5-settled-values-that-dont-fit-trap-for-now)): an internal per-name table records each option's C value kind and width per platform; the integer forms convert to that width (C `int`, or 1 byte for OpenBSD's `IP_MULTICAST_TTL`/`IP_MULTICAST_LOOP`). Known non-integer options given a number trap in all builds; values that don't fit trap; names made with `init(rawValue:)` are sent as C `int`; getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads. No generic forms; a future safe generic getter takes the label `loading:`.
+> TODO (prose): the width table ([spec §9](sockets-spec.md#9-option-getset-p5-settled-values-that-dont-fit-trap-for-now)): an internal per-name table records each option's C value kind and width per platform; the integer forms convert to that width (C `int`, or 1 byte for OpenBSD's `IP_MULTICAST_TTL`/`IP_MULTICAST_LOOP`). Known non-integer options given a number trap in all builds; values that don't fit trap; names made with `init(rawValue:)` are sent as C `int`; getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads. No generic forms over arbitrary `T` (the integer forms are generic over `BinaryInteger`); a future safe generic getter takes the label `loading:`.
 
 > TODO (prose): `LocalOption` and `MPTCPOption` get no per-level calls: their options are get-only structs, so callers use the raw form (or `peerCredentials()`).
 
@@ -326,11 +326,9 @@ extension CInterop {
 
 > TODO (prose): IPv4 joins take an interface index or an interface address, both forms, as .NET's `MulticastOption` offers a local address or an interface index.
 
-> Note: the multicast semantics are not yet confirmed (see **Open questions**). Review before writing prose: what a `nil` interface selects, whether joins by index and by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter.
-
 > TODO (prose): `UserID` and `GroupID` are released System's types from `Stat`; `processID` is the new `CInterop.ProcessID` and is `nil` when the system reports none (Linux reports 0 for a peer in another pid namespace; on Darwin the pid is a second call that can fail). `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import. IPv6 multicast joins copy bytes internally: `ipv6_mreq` holds an `in6_addr`, a C union, so it isn't `BitwiseCopyable`.
 
-> TODO (prose): per-accessor handling ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)): timeouts are `timeval` on Unix (`_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows; C's zero ("never") maps to `nil` both ways; positive values round up to the platform unit and clamp. Linger uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks; Windows `linger` fields are `u_short` (65535 s at most). `pendingError()` is a method because reading `SO_ERROR` clears it; 0 is `nil`. IPv6 multicast uses `ipv6_mreq`, which takes an interface index everywhere. IPv4 joins by index use `MCAST_JOIN_GROUP` where it exists (Darwin, Linux, Android, FreeBSD), `ip_mreqn` on OpenBSD, and on Windows `ip_mreq` with the index written as 0.0.0.x (Darwin silently drops an `ip_mreqn` index); joins by address use `ip_mreq`, which every platform accepts. The IPv4 index setter uses `ip_mreqn` (Linux, FreeBSD, OpenBSD), `IP_MULTICAST_IFINDEX` (Darwin) or a `DWORD` index (Windows); the getter is address-only because Linux reports only an address. OpenBSD takes a 1-byte TTL and loop; Windows takes `DWORD`.
+> TODO (prose): per-accessor handling ([spec §10](sockets-spec.md#10-typed-option-accessors-p5-layer-2-proposed-linger-and-multicast-settled)): timeouts are `timeval` on Unix (`_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows; C's zero ("never") maps to `nil` both ways; positive values round up to the platform unit and clamp. Linger uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks; Windows `linger` fields are `u_short` (65535 s at most). Linger clamps to about 327 s on Darwin (a 16-bit count of 1/100 s), 32767 s on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 s on Windows. The docs note that on Linux `close` blocks for the linger time even on a non-blocking socket; that on Windows `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock`; and that on Windows a linger that runs out resets the connection. `pendingError()` is a method because reading `SO_ERROR` clears it; 0 is `nil`. IPv6 multicast uses `ipv6_mreq`, which takes an interface index everywhere. IPv4 joins by index use `MCAST_JOIN_GROUP` where it exists (Darwin, Linux, Android, FreeBSD), `ip_mreqn` on OpenBSD, and on Windows `ip_mreq` with the index written as 0.0.0.x (Darwin silently drops an `ip_mreqn` index); joins by address use `ip_mreq`, which every platform accepts. The IPv4 index setter uses `ip_mreqn` (Linux, FreeBSD, OpenBSD), `IP_MULTICAST_IFINDEX` (Darwin) or a `DWORD` index (Windows); the getter is address-only because Linux reports only an address. OpenBSD takes a 1-byte TTL and loop; Windows takes `DWORD`.
 
 ### Errors
 
@@ -342,7 +340,7 @@ extension CInterop {
 
 ### Platform availability
 
-| Pitch | Darwin | glibc | Musl | Android | FreeBSD | OpenBSD | Windows |
+| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
 |---|---|---|---|---|---|---|---|
 | Socket options | yes | yes | yes | yes | yes | yes | yes |
 
@@ -354,7 +352,7 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 
 > TODO (prose): option-name rules that affect these calls: Linux `sendLowWaterMark` is get-only and always 1; `mtuDiscover`'s enum numbering differs between Linux and Windows and goes through the integer forms (no typed value); Darwin's `IPV6_RECVPKTINFO`/`IPV6_DONTFRAG` values are supplied by System; 32-bit Linux and Android `SO_RCVTIMEO`/`SO_SNDTIMEO`/`SO_TIMESTAMP` are hard-coded ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed) per-platform rules).
 
-> TODO (prose): correct the January pitch's doc comments: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.
+> TODO (prose): correct the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s doc comments: `TCP_KEEPALIVE` is seconds on Darwin, not milliseconds; `TCP_KEEPINTVL`/`TCP_KEEPCNT` exist on Darwin; `SO_REUSEADDR` doesn't allow two listeners on the BSDs; `SO_REUSEPORT` checks the user on BSD.
 
 ## Windows
 
@@ -395,8 +393,10 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 
 ## Alternatives considered
 
+In the lists below, "Lost" introduces why an alternative wasn't chosen.
+
 Option get and set:
-- **The generic `T` form** (January's `getOption<T>`, or `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option (compile-tested).
+- **The generic `T` form** (the January draft's `getOption<T>`, or `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option (compile-tested).
 - **`unsafeSocketOption(_:as:)` and per-level `unsafe` getters**: removed with the generic forms.
 - **A `T: BinaryInteger & BitwiseCopyable` overload beside the generic setter**: lost with the generic forms; it existed only to win overload resolution against them.
 - **A distinct label for a generic setter (`toBytesOf:`)**: lost; the bytes forms cover it.
@@ -404,9 +404,9 @@ Option get and set:
 - **Throwing instead of trapping** for non-integer options and values that don't fit: lost; both are programming errors, as in `CInt(x)`, and `SocketError` carries only what the system reports.
 - **A debug-only check for non-integer options**: lost; release builds would send an `int` where the kernel expects a struct, and Windows accepts an integer timeout, so code would work there and fail elsewhere.
 - **A safe generic getter under `as:`**: lost to the reserved `loading:`; it is ambiguous with the integer getter for `Int` and `UInt8` (compile-tested).
-- **January's `setNoDelay(_:)` and `setReuseAddress(_:)`**: replaced by the `Bool` forms, which cover every flag option.
-- **January's raw generic `getOption<T>(_ level:, _ option: CInt) -> T`**: becomes the bytes-based raw form plus the typed per-level calls.
-- **January's `getSocketOption -> CInt`**: becomes the `Bool`, integer and bytes forms.
+- **The January draft's `setNoDelay(_:)` and `setReuseAddress(_:)`**: replaced by the `Bool` forms, which cover every flag option.
+- **The January draft's raw generic `getOption<T>(_ level:, _ option: CInt) -> T`**: becomes the bytes-based raw form plus the typed per-level calls.
+- **The January draft's `getSocketOption -> CInt`**: becomes the `Bool`, integer and bytes forms.
 - **One overloaded option call for all levels**: lost; some names exist at two levels (`.multicastLoop`).
 - **Passing `Int` options at Swift's width**: lost; an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
 - **Typed calls for the `local` and `mptcp` levels**: lost; their options are get-only structs.
@@ -441,7 +441,7 @@ Typed accessors:
 - **Darwin `LOCAL_PEERPID` instead of `LOCAL_PEEREPID`**: lost; grpc-swift's transport reads the effective pid.
 
 Multicast:
-- **Deferring multicast, as January did**: lost; swift-nio joins groups, and the IPv4 join differs on every platform.
+- **Deferring multicast, as the January draft did**: lost; swift-nio joins groups, and the IPv4 join differs on every platform.
 - **IPv4 joins by index only**: lost; swift-nio joins by address, and `ip_mreq` by address is the one form every platform accepts.
 - **IPv4 joins by address only, as Rust's std does**: lost; an address doesn't name one interface when several share it, and IPv6 needs an index anyway.
 - **`ip_mreqn` with `IP_ADD_MEMBERSHIP` everywhere**: lost; Darwin reads it as `ip_mreq` and drops the index.
@@ -458,8 +458,8 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ## Open questions
 
-1. What does each multicast form do on each platform: what a `nil` interface selects, whether joins by index and by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter? (open)
-2. Linger: is clamping, rounding up and `.zero` as an abortive close right on every platform? More research before the pitch. (open)
+1. What does each multicast form do on each platform: what a `nil` interface selects, whether joins by index and by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter?
+2. Linger: are clamping, rounding up, and `.zero` as an abortive close right on every platform?
 
 ## Appendix
 

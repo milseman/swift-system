@@ -1,16 +1,16 @@
 # Socket Operations for Swift System
 
 * Proposal: [SYS-0021](0021-socket-operations.md)
-* Authors: [Michael Ilseman](https://github.com/milseman)
+* Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
 * Status: **Draft** (skeleton; prose to come)
 * Implementation: TBD
 * Review: TBD
-* Depends on: [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors for Swift System), [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution). References [SYS-0023](0023-socket-options.md) (socket options), reviewed in parallel.
+* Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
 
-> Outline notes marked TODO cite the spec by section ("spec §N"); the citations go when the prose is written.
+> Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal.
 
-> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch) and the title of [SYS-0020](0020-socket-addresses-and-resolution.md).
+> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
 
@@ -29,7 +29,7 @@
 - SIGPIPE opt-outs, one per platform: swift-nio `SocketProtocols.swift:113` (`fcntl(F_SETNOSIGPIPE)` on Darwin) and `:85-93` (process-wide `signal(SIGPIPE, SIG_IGN)` on Linux); BlueSocket `Socket.swift:2971-2973, 3748-3756` (`MSG_NOSIGNAL` on Linux, `SO_NOSIGPIPE` elsewhere); swifter `Socket.swift:114, 214-222`; FlyingFox `Socket+Glibc.swift:185`, `HTTPServer.swift:170` (listening socket only). Maps to `send(_:flags: .noSignal)` (see **SIGPIPE** below).
 - swift-corelibs-foundation `Process.swift:462-468`: a Windows `socketpair` emulation over loopback with `TCP_NODELAY` and `FIONBIO`. Relevant to `pair()` being Unix-only.
 - swift-corelibs-foundation `CFSocket.c:206, 604-605`: defines `ioctlsocket(FIONBIO)` as `ioctl()` on POSIX to share one code path.
-- The January pitch's TCP server, TCP client and UDP examples (socket, bind, listen, accept with `sockaddr` casts and `EINTR` loops): illustrative, not from an adopter.
+- The [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s TCP server, TCP client and UDP examples (socket, bind, listen, accept with `sockaddr` casts and `EINTR` loops): illustrative, not from an adopter.
 
 ## Proposed solution
 
@@ -96,7 +96,7 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> SocketDescriptor
 
-  #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)  // where accept4 exists; Darwin from macOS 27 if its SDK has it (unverified)
+  #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)  // where accept4 exists; Darwin from macOS 27 if its SDK has it
   /// Accepts a connection, applying `options` atomically. The corresponding C function is `accept4`.
   public func accept(
     options: OpenOptions,
@@ -185,7 +185,7 @@ extension SocketDescriptor {
 }
 ```
 
-> TODO (prose): `receive(into: inout OutputRawSpan)` precondition (free capacity, since 0 reads as end of stream), advance by min(count, free capacity), return value is the kernel's count (Linux `MSG_TRUNC` input returns the full datagram length), Windows oversized datagram throws `.messageTooLong` without advancing ([spec §8](sockets-spec.md#8-operations-p3-settled-the-windows-ioctlsocket-methods-and-sigpipe-handling-proposed)). Would-block throws `.wouldBlock` (`.nowInProgress` for Unix `connect`), as `FileDescriptor.read` does. Darwin installs and leaks descriptors a peer passes to a plain `receive`; point to [SYS-0022](0022-socket-messages.md)'s `receiveMessage` ([spec §8](sockets-spec.md#8-operations-p3-settled-the-windows-ioctlsocket-methods-and-sigpipe-handling-proposed)). Span-taking entries need the standard library's span availability (spec Notation).
+> TODO (prose): `receive(into: inout OutputRawSpan)` precondition (free capacity, since 0 reads as end of stream), advance by min(count, free capacity), return value is the kernel's count (Linux `MSG_TRUNC` input returns the full datagram length), Windows oversized datagram throws `.messageTooLong` without advancing ([spec §8](sockets-spec.md#8-operations-p3-settled-the-windows-ioctlsocket-methods-and-sigpipe-handling-proposed)). Would-block throws `.wouldBlock` (`.nowInProgress` for Unix `connect`), as `FileDescriptor.read` does. Darwin installs and leaks descriptors a peer passes to a plain `receive`; point to [SYS-0022](0022-socket-messages.md)'s `receiveMessage` ([spec §8](sockets-spec.md#8-operations-p3-settled-the-windows-ioctlsocket-methods-and-sigpipe-handling-proposed)). Span-taking entries need the standard library's span availability ([spec Notation](sockets-spec.md#notation)).
 
 ### Local and peer address
 
@@ -199,7 +199,7 @@ extension SocketDescriptor {
 }
 ```
 
-> TODO (prose): no `get` prefix, and getters return the value, as released System's `stat()` does; the January pitch's `get`-prefixed spelling is in **Alternatives considered**. `accept(client:)` and `receive(into:sender:)` fill an `inout` address, so a server loop reuses one; returning it is in **Alternatives considered**.
+> TODO (prose): no `get` prefix, and getters return the value, as released System's `stat()` does; the January draft's `get`-prefixed spelling is in **Alternatives considered**. `accept(client:)` and `receive(into:sender:)` fill an `inout` address, so a server loop reuses one; returning it is in **Alternatives considered**.
 
 ### C address pointer overloads
 
@@ -399,7 +399,7 @@ Can each call fail with `EINTR`?
 
 ### Platform availability
 
-| Pitch | Darwin | glibc | Musl | Android | FreeBSD | OpenBSD | Windows |
+| Pitch | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows |
 |---|---|---|---|---|---|---|---|
 | Socket operations | yes | yes | yes | yes | yes | yes | yes |
 
@@ -422,7 +422,7 @@ Members not available everywhere:
 - Errors are `Win32.SocketError`, captured with `WSAGetLastError()` immediately after the call.
 - Winsock must be started before any socket call (`WSAStartup`). System does it lazily, on the first call that touches Winsock, once per process, and never calls `WSACleanup` ([SYS-0019](0019-socket-descriptor.md)). A startup failure throws `Win32.SocketError` from that call.
 - `open` uses `WSASocketW` with `WSA_FLAG_OVERLAPPED`, matching `socket()`'s default; without it, `SO_RCVTIMEO`/`SO_SNDTIMEO` silently never take effect.
-- Inheritance: sockets are inheritable by child processes by default. `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `options: [.closeOnExec]` passes it, as `FileDescriptor.OpenOptions.closeOnExec` is `O_NOINHERIT` on Windows. An accepted socket keeps the listener's inheritable or non-inheritable state (Microsoft documents only "same properties as socket s"; .NET's Windows tests and Rust std rely on it). Flag for review with Windows experts, or for a separate Windows discussion if one spins off.
+- Inheritance: sockets are inheritable by child processes by default. `WSASocketW` takes `WSA_FLAG_NO_HANDLE_INHERIT` (0x80; Windows 7 SP1 and later) to turn this off atomically. `options: [.closeOnExec]` passes it, as `FileDescriptor.OpenOptions.closeOnExec` is `O_NOINHERIT` on Windows. An accepted socket keeps the listener's inheritable or non-inheritable state (Microsoft documents only "same properties as socket s"; .NET's Windows tests and Rust std rely on it). For review by Windows experts.
 - `close` is `closesocket`. On a non-blocking socket with a nonzero linger it can fail with `.wouldBlock` while the handle stays open; System doesn't retry (as `FileDescriptor.close()` never does), and the docs tell the caller to call `close()` again, or to clear the linger or switch to blocking first.
 - All lengths are 32-bit `int`, so buffers are clamped to `Int32.max`.
 - `listen`: `SOMAXCONN` is `0x7fffffff` (the Winsock 2 header; windows-sys reports the old `winsock.h` value, 5). `listen` and `getsockname` on an unbound socket fail with `WSAEINVAL` (no autobind).
@@ -464,13 +464,15 @@ Members not available everywhere:
 - Messages: `sendmsg`/`recvmsg`, ancillary data, batches ([SYS-0022](0022-socket-messages.md)).
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
 - A Windows `pair` emulated over loopback.
-- An `InputSpan`-style send that tracks consumption (January pitch's future direction).
+- An `InputSpan`-style send that tracks consumption (the January draft's future direction).
 - async/await integration.
 - `sendfile`/`TransmitFile`; overlapped I/O (`AcceptEx`, `ConnectEx`); a `WSAIoctl` wrapper.
 
 ## Alternatives considered
 
-- **`retryOnInterrupt` on `open`** (January pitch): POSIX `socket()` lists no `EINTR`.
+In the lists below, "Lost" introduces why an alternative wasn't chosen.
+
+- **`retryOnInterrupt` on `open`** (January draft): POSIX `socket()` lists no `EINTR`.
 - **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform (second-`connect` table).
 - **`retryOnInterrupt` left off `bind`, with the rule restated as "operations POSIX lists with `EINTR`"**: lost; Linux (`mutex_lock_interruptible`) and FreeBSD (`V_PCATCH`) `AF_UNIX` binds can fail with `EINTR`, and released System's `stat` and `duplicate` take it though POSIX lists no `EINTR`.
 - **`accept(options:)` as `accept` plus `fcntl`/`ioctlsocket` where `accept4` is missing**: lost; not atomic, and silently mapping one onto the other hides that inheritance differs by platform. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
@@ -479,10 +481,10 @@ Members not available everywhere:
 - **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: shipped System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
 - **Non-throwing would-block variants returning `nil`** (swift-nio's shape): typed throws already make `.wouldBlock` allocation-free, and `FileDescriptor.read` throws.
 - **A helper that finishes a non-blocking `connect`**: it needs readiness polling, which is out of scope.
-- **`receive(filling:)` looping variant** (January pitch): streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
-- **`MutableRawSpan` for receive** (January pitch): `OutputRawSpan` models a partial write of the buffer.
+- **`receive(filling:)` looping variant** (January draft): streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
+- **`MutableRawSpan` for receive** (January draft): `OutputRawSpan` models a partial write of the buffer.
 - **A labeled tuple from `pair`** (as `pipe()`'s `readEnd`/`writeEnd`): the two ends are interchangeable.
-- **January's `getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
+- **The January draft's `getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
 - **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
 - **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
 - **`send` adding `MSG_NOSIGNAL` automatically**: lost; `send` passes the caller's flags unchanged, as `FileDescriptor.write` does.
