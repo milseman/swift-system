@@ -129,11 +129,13 @@ Each type is nested in `SocketDescriptor`. `.local` and `.unix` share a value, a
 | `ipv4` | `AF_INET`/`PF_INET` | All | |
 | `ipv6` | `AF_INET6`/`PF_INET6` | All | value differs per platform (Windows 23) |
 | `routing` | `AF_ROUTE`/`PF_ROUTE` | Darwin, FreeBSD, OpenBSD | Linux's `PF_ROUTE` is netlink, so it's left out there |
-| `keyManagement` | `PF_KEY` | Unix | Linux: needs `CONFIG_NET_KEY`. FreeBSD: built in through `IPSEC_SUPPORT` in GENERIC (`sys/conf/files:4614-4619`, `keysock.c:356`); `ipsec.ko` doesn't contain it (verified from source, not on a running system) |
+| `keyManagement` | `PF_KEY` | Unix | Linux: needs `CONFIG_NET_KEY` |
 | `vsock` | `AF_VSOCK`/`PF_VSOCK` | Darwin, Linux, Android | Darwin: macOS 11+ (xnu-7195). Windows `AF_HYPERV` uses different addresses and would be a separate constant |
 | `packet` | `AF_PACKET`/`PF_PACKET` | Linux, Android | |
 | `system` | `AF_SYSTEM`/`PF_SYSTEM` | Darwin | |
 | `networkDevice` | `AF_NDRV`/`PF_NDRV` | Darwin | |
+
+**`keyManagement` on FreeBSD:** built in through `IPSEC_SUPPORT` in GENERIC (`sys/conf/files:4618`, `keysock.c:356`); `ipsec.ko` doesn't contain it. Checked from source, not on a running system.
 
 ### `ConnectionType`
 
@@ -164,15 +166,19 @@ Each type is nested in `SocketDescriptor`. `.local` and `.unix` share a value, a
 | Member | C | Availability | Note |
 |---|---|---|---|
 | `outOfBand` | `MSG_OOB` | All | |
-| `doNotRoute` | `MSG_DONTROUTE` | All | Accepted everywhere but not always honored, so it stays with a doc note (Settled): on Windows "A Windows Sockets service provider can choose to ignore this flag" (`send` docs); OpenBSD defines it (`sys/socket.h:508`) but no kernel code reads it. |
+| `doNotRoute` | `MSG_DONTROUTE` | All | Windows and OpenBSD may ignore it (see below) |
 | `peek` | `MSG_PEEK` | All | |
 | `waitForAll` | `MSG_WAITALL` | All | Windows: blocking stream sockets only |
 | `endOfRecord` | `MSG_EOR` | Unix | |
 | `dataTruncated` | `MSG_TRUNC` | All | Windows: result flag from `WSARecvMsg` only |
 | `controlTruncated` | `MSG_CTRUNC` | All | as above |
-| `noSignal` | `MSG_NOSIGNAL` | Unix | Darwin: macOS 11 / iOS 14 and later (xnu-7195). Earlier kernels ignore it and still raise SIGPIPE. Honored by `sendto`, `sendmsg` and `sendmsg_x`. Windows (Settled): unavailable. Its value there would be 0, and a zero member of an option set is contained in every value (`contains` is always true, and `_buildDescription` would print it for `[]`); Swift's importer drops zero members for the same reason. Ties to the SIGPIPE question (§8): if `send` suppresses SIGPIPE itself, portable code never needs `.noSignal`. |
+| `noSignal` | `MSG_NOSIGNAL` | Unix | Darwin: macOS 11 and later (xnu-7195); earlier kernels ignore it. Not on Windows (see below). |
 | `receivedDescriptorsCloseOnExec` | `MSG_CMSG_CLOEXEC` | Linux, Android, FreeBSD, OpenBSD | name: posted pitch 1 asks the forum (second open question in the posted v1) |
 | `receivedDescriptorsCloseOnFork` | `MSG_CMSG_CLOFORK` | FreeBSD 15.0+, OpenBSD 7.8+ | as above |
+
+**`doNotRoute` (Settled):** available everywhere, with a doc note. Windows: "A Windows Sockets service provider can choose to ignore this flag" (`send` docs). OpenBSD defines it (`sys/socket.h:508`), but no kernel code reads it.
+
+**`noSignal` on Windows (Settled):** unavailable. Its value there would be 0, and a zero member of an option set is contained in every value.
 
 ### `ShutdownKind`
 
@@ -251,7 +257,7 @@ Key:
 | `reusePort` | `SO_REUSEPORT` | Y 0x200 | Y 15 | Y 15 | Y 15 | Y 0x200 | Y 0x200 | -- | int. Semantics differ (see the semantics below). |
 | `exclusiveAddressUse` | `SO_EXCLUSIVEADDRUSE` | -- | -- | -- | -- | -- | -- | Y -5 | DWORD BOOL; `((int)(~SO_REUSEADDR))` (mingw winsock2.h:202; windows-sys `-5i32`). |
 | `keepAlive` | `SO_KEEPALIVE` | Y 0x8 | Y 9 | Y 9 | Y 9 | Y 0x8 | Y 0x8 | Y 0x8 | int / DWORD BOOL |
-| `doNotRoute` | `SO_DONTROUTE` | Y 0x10 | Y 5 | Y 5 | Y 5 | Y 0x10 | -- | Y 0x10 | int. OpenBSD: setting it nonzero fails with `EOPNOTSUPP` (`uipc_socket.c:1948-1952`), so it's left out. Windows: "Microsoft providers silently ignore this option"; accepted, so it stays with a doc note (Settled). |
+| `doNotRoute` | `SO_DONTROUTE` | Y 0x10 | Y 5 | Y 5 | Y 5 | Y 0x10 | -- | Y 0x10 | int. OpenBSD: setting it fails with `EOPNOTSUPP` (`uipc_socket.c:1948`). Windows: ignored (see the Windows notes below). |
 | `linger` | `SO_LINGER` | Y 0x80 | Y 13 | Y 13 | Y 13 | Y 0x80 | Y 0x80 | Y 0x80 | `struct linger`. On Darwin `l_linger` is in **ticks** (uipc_socket.c:4795-4797, 5867-5868). Windows fields are `u_short` (_ip_types.h:63-66). |
 | `broadcast` | `SO_BROADCAST` | Y 0x20 | Y 6 | Y 6 | Y 6 | Y 0x20 | Y 0x20 | Y 0x20 | int / DWORD BOOL |
 | `sendBufferSize` | `SO_SNDBUF` | Y 0x1001 | Y 7 | Y 7 | Y 7 | Y 0x1001 | Y 0x1001 | Y 0x1001 | int / DWORD. Linux doubles the value. |
@@ -315,7 +321,7 @@ Key:
 | `leaveGroup` | `IPV6_LEAVE_GROUP` | Y 13 | Y 21 | Y 21 | Y 21 | Y 13 | Y 13 | Y 13 | as above |
 | `receiveTrafficClass` | `IPV6_RECVTCLASS` | Y 35 | Y 66 | Y 66 | Y 66 | Y 57 | Y 57 | Y 40 | int flag |
 | `receivePacketInfo` | `IPV6_RECVPKTINFO` | Y\* 61 | Y 49 | Y 49 | Y 49 | Y 36 | Y 36 | Y `IPV6_PKTINFO` 19 | int flag. \*Darwin defines it only under `__APPLE_USE_RFC_3542` (in6.h:574-646), so the Darwin module does not import it. NIO uses a C shim (`CNIODarwin_IPV6_RECVPKTINFO`, System.swift:548). Windows has no `IPV6_RECVPKTINFO`; setting `IPV6_PKTINFO` enables it. |
-| `doNotFragment` | `IPV6_DONTFRAG` | Y\* 62 | Y 62 | Y 62 | Y 62 | Y 62 | Y 62 | -- | int. \*Darwin: same `__APPLE_USE_RFC_3542` guard (in6.h:630); NIO uses `CNIODarwin_IPV6_DONTFRAG` (BSDSocketAPI.swift:481). Windows (Settled): unavailable; defined (ws2ipdef.h:81) but not documented as an option (mentioned only in the `IPV6_USER_MTU` row). Adding it later is additive. |
+| `doNotFragment` | `IPV6_DONTFRAG` | Y\* 62 | Y 62 | Y 62 | Y 62 | Y 62 | Y 62 | -- | int. \*Darwin: same `__APPLE_USE_RFC_3542` guard (in6.h:630). Windows: see the Windows notes below. |
 | `mtuDiscover` | `IPV6_MTU_DISCOVER` | -- | Y 23 | Y 23 | Y 23 | -- | -- | Y 71 | int enum; the values differ, as for `IP_MTU_DISCOVER` |
 
 ### `LocalOption` (level `SOL_LOCAL`)
@@ -1754,9 +1760,11 @@ Only §12's typed decoders need these, and no surveyed package uses them (NIO us
 |---|---|---|---|---|
 | §2 `MessageFlags` | `waitForOne` | `MSG_WAITFORONE` | Linux and Android 0x10000 (kernel `include/linux/socket.h:336`; glibc `bits/socket.h:245`, musl `sys/socket.h:346`, bionic `sys/socket.h:236`), FreeBSD 0x80000 (`socket.h:480`), OpenBSD 0x1000 (`socket.h:518`) | the only way to make a blocking `recvmmsg` return after the first datagram |
 | §3 `IPOption` | `receiveDestinationAddress` | `IP_RECVDSTADDR` | Darwin 7, FreeBSD 7, OpenBSD 7 | the only IPv4 packet-info path on FreeBSD and OpenBSD |
-| §3 `IPOption` | `receiveInterface` | `IP_RECVIF` | Darwin 20, FreeBSD 20, OpenBSD 30 | as above. Windows (Settled): unavailable. Windows documents the option (24) but not its control message (absent from the `WSAMSG` control-data table), and reports the interface through `receivePacketInfo`'s `IN_PKTINFO` |
+| §3 `IPOption` | `receiveInterface` | `IP_RECVIF` | Darwin 20, FreeBSD 20, OpenBSD 30 | as above; not on Windows (see below) |
 | §3 `IPOption` | `receiveExplicitCongestionNotification` | `IP_RECVECN` | Windows 50 (windows-sys; `ipproto-ip-socket-options.md:43`) | Windows's documented ECN receive path (NIO's ECN feature) |
 | §3 `IPv6Option` | `receiveExplicitCongestionNotification` | `IPV6_RECVECN` | Windows 50 (`ipproto-ipv6-socket-options.md:41`) | as above |
+
+**`receiveInterface` on Windows (Settled):** unavailable. Windows documents the option (24) but not its control message, and reports the interface through `receivePacketInfo`'s `IN_PKTINFO`.
 
 Known constants not included: `MSG_DONTWAIT`, `MSG_ERRQUEUE`, `MSG_ZEROCOPY`, `MSG_CONFIRM`, `MSG_MORE` (Linux; Windows also defines `MSG_ERRQUEUE`); `MSG_BCAST`, `MSG_MCAST`, `MSG_PARTIAL`, `MSG_PUSH_IMMEDIATE`, `MSG_INTERRUPT` (Windows); `SCM_CREDENTIALS`, `SCM_SECURITY`, `SCM_PIDFD`, `SO_PASSCRED`, `SO_PASSRIGHTS`, `SO_RIGHTS_NOTRUNC` (85; in today's mainline, the release isn't checked), `SO_TIMESTAMPNS` (Linux); `SCM_CREDS`, `SCM_CREDS2`, `SCM_BINTIME`, `SCM_REALTIME`, `SCM_MONOTONIC`, `SCM_TIME_INFO`, `IP_ORIGDSTADDR`, `IP_FLOWID`, `SO_PASSRIGHTS` (0x40000; rights are dropped when it's cleared, `uipc_usrreq.c:3820-3823`) (FreeBSD); `SCM_TIMESTAMP_MONOTONIC`, `SCM_TIMESTAMP_CONTINUOUS` (private, `socket_private.h:573`), `IP_RECVTTL` (Darwin); `IPV6_HOPLIMIT`, `IP_TTL` cmsgs; `IP_ORIGINAL_ARRIVAL_IF`, `SO_TIMESTAMP_ID`, `WSAID_WSASENDMSG` (Windows).
 

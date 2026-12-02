@@ -1,7 +1,7 @@
 # Socket Descriptors for Swift System
 
 * Proposal: [SYS-0019](0019-socket-descriptor.md)
-* Authors: [Michael Ilseman](https://github.com/milseman), [Karoly Lorentey](https://github.com/lorentey), [Franz Busch](https://github.com/FranzBusch)
+* Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey), [Franz Busch](https://github.com/FranzBusch)
 * Review Manager: TBD
 * Status: **Draft**
 * Implementation: TBD
@@ -1466,7 +1466,7 @@ On Darwin and the BSDs, `PF_ROUTE` is the routing socket. On Linux, `PF_ROUTE` i
 
 ### An `invalid` socket constant
 
-We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix). An `invalid` socket would be one on which every operation fails. `FileDescriptor` has no sentinel, and neither do [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md)'s handle types, whose `init?(rawValue:)` rejects `INVALID_HANDLE_VALUE`. Calls that return a socket throw instead.
+We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix). An `invalid` socket would be one on which every operation fails. `FileDescriptor` has no sentinel, and neither does [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md)'s `Win32.UnsafeFileHandle`, whose `init?(rawValue:)` rejects `INVALID_HANDLE_VALUE`. Calls that return a socket throw instead.
 
 ### One option-name type for all levels
 
