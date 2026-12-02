@@ -6,7 +6,6 @@
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-* Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
 
 > TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
@@ -16,7 +15,7 @@
 
 ## Introduction
 
-This proposal is the third in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors) and [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution). It adds the calls that create, connect and transfer data on a `SocketDescriptor`, plus cross-platform non-blocking mode. Socket options are [SYS-0023](0023-socket-options.md), reviewed in parallel with this proposal. Windows ships alongside Unix.
+This proposal is the third in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors) and [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution). It adds the calls that create, connect and transfer data on a `SocketDescriptor`, plus cross-platform non-blocking mode. Socket options are [SYS-0023](0023-socket-options.md). Windows ships alongside Unix.
 
 ## Motivation
 

@@ -27,15 +27,13 @@
 
 This is the first of five proposals that add sockets to System:
 
-| # | Proposal | Contents | Depends on |
-|---|---|---|---|
-| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`, its constant types, option levels and names, `SocketError`, and Windows support | [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) (Windows) |
-| 2 | [SYS-0020](0020-socket-addresses-and-resolution.md): Socket Addresses and Name Resolution | `SocketAddress` with IPv4, IPv6 and Unix views, IP text forms, name resolution and interface lookup | [SYS-0019](0019-socket-descriptor.md) |
-| 3 | [SYS-0021](0021-socket-operations.md): Socket Operations | `open`, `bind`, `listen`, `accept`, `connect`, `send`, `receive`, `shutdown` and the rest, plus non-blocking mode | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
-| 4 | [SYS-0022](0022-socket-messages.md): Socket Messages | `sendMessage`/`receiveMessage`, vectored I/O, control messages, descriptor passing and batches | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md) |
-| 5 | [SYS-0023](0023-socket-options.md): Socket Options | Option get and set per level, plus typed accessors for timeouts, linger, credentials and multicast | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
-
-[SYS-0021](0021-socket-operations.md) and [SYS-0023](0023-socket-options.md) are reviewed in parallel.
+| # | Proposal | Contents |
+|---|---|---|
+| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`, its constant types, option levels and names, `SocketError`, and Windows support |
+| 2 | [SYS-0020](0020-socket-addresses-and-resolution.md): Socket Addresses and Name Resolution | `SocketAddress` with IPv4, IPv6 and Unix views, IP text forms, name resolution and interface lookup |
+| 3 | [SYS-0021](0021-socket-operations.md): Socket Operations | `open`, `bind`, `listen`, `accept`, `connect`, `send`, `receive`, `shutdown` and the rest, plus non-blocking mode |
+| 4 | [SYS-0022](0022-socket-messages.md): Socket Messages | `sendMessage`/`receiveMessage`, vectored I/O, control messages, descriptor passing and batches |
+| 5 | [SYS-0023](0023-socket-options.md): Socket Options | Option get and set per level, plus typed accessors for timeouts, linger, credentials and multicast |
 
 ## Introduction
 

@@ -6,7 +6,6 @@
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-* Depends on: [SYS-0019](0019-socket-descriptor.md)
 
 > TODO (header): co-authors, if any.
 
@@ -569,7 +568,7 @@ extension CInterop.SockAddrStorage {
 
 - Each member has the same name, type and semantics as the wrapper's member, and the wrapper's member is implemented by it.
 - Not added: members on `in_addr`/`in6_addr` (use `IPv4.Address(rawValue:)`), and a settable `path` on `sockaddr_un` (setting can fail; use `SocketAddress.Unix`).
-- No conflict with swift-nio's internal extensions (`withSockAddr`, `addressDescription`, `convert`) or Foundation's `fileprivate` ones.
+- No conflict with swift-nio's internal extensions (`withSockAddr`, `addressDescription`, `convert`) or swift-corelibs-foundation's `fileprivate` ones.
 
 ### `SocketAddress.Unix`
 
@@ -965,7 +964,7 @@ Interfaces:
 
 Resolution:
 
-- `resolve` and `reverseLookup` call `GetAddrInfoW`/`GetNameInfoW` with UTF-16 strings, as swift-nio and Foundation do. The ANSI `getaddrinfo` would use the active code page.
+- `resolve` and `reverseLookup` call `GetAddrInfoW`/`GetNameInfoW` with UTF-16 strings, as swift-nio and swift-corelibs-foundation do. The ANSI `getaddrinfo` would use the active code page.
 - Both calls first run System's lazy, once-per-process `WSAStartup` ([SYS-0019](0019-socket-descriptor.md)), since `GetAddrInfoW` otherwise fails with `WSANOTINITIALISED`. System never calls `WSACleanup`. A startup failure throws from the call.
 - `numericService` is unavailable: Microsoft providers don't support `AI_NUMERICSERV`, and a numeric service string works without it.
 
@@ -1006,10 +1005,10 @@ Address design:
 - **Separate top-level types per family:** lost because every operation taking an address would need overloads, and `accept` returns an address of unknown family.
 - **Exposing the C structs only:** lost because it keeps byte order, structure initialization and lengths in user code.
 - **Typealiasing the views to the C structs:** lost because it needs retroactive conformances on imported types, and `IPv4()` would zero-initialize with the wrong family.
-- **Views only, with no Swift-named members on the C structs:** lost because adopters that keep C structs (swift-nio, Foundation) want the same vocabulary on them.
+- **Views only, with no Swift-named members on the C structs:** lost because adopters that keep C structs (swift-nio, swift-corelibs-foundation) want the same vocabulary on them.
 - **A separate `SocketAddress.Family` type over `sa_family_t`:** lost because it duplicates `Domain`'s values, needs conversions at every resolve-then-open, and has a per-platform width.
 - **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. Kept, as the plain name for the concept.
-- **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and Foundation has a `Host` class; `IPv4Address` clashes with Network.framework.
+- **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and the `Foundation` module has a `Host` class; `IPv4Address` clashes with Network.framework.
 - **`IPv6` equality on address and port only:** lost because the scope ID matters for link-local routing.
 - **`Unix.maxPathLength` of 104 or 108:** lost because OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
 - **Adding Linux abstract names to `Unix` now:** lost because `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.

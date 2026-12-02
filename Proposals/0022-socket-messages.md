@@ -6,7 +6,6 @@
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-* Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md)
 
 > TODO (header): co-authors, if any.
 
@@ -982,7 +981,7 @@ extension CInterop.MMsgHdr {
 
 ### Related flags and options
 
-Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `MessageFlags.waitForOne` (`MSG_WAITFORONE`); `IPOption.receiveDestinationAddress` (`IP_RECVDSTADDR`), `.receiveInterface` (`IP_RECVIF`), `.receiveExplicitCongestionNotification` (`IP_RECVECN`, Windows); `IPv6Option.receiveExplicitCongestionNotification` (`IPV6_RECVECN`, Windows).
+Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `MessageFlags.waitForOne` (`MSG_WAITFORONE`); `IPOption.receiveDestinationAddress` (`IP_RECVDSTADDR`), `.receiveInterface` (`IP_RECVIF`), `.receiveExplicitCongestionNotification` (`IP_RECVECN`, Windows); `IPv6Option.receiveExplicitCongestionNotification` (`IPV6_RECVECN`, Windows). The options that turn on received control messages are set with [SYS-0023](0023-socket-options.md)'s option calls.
 
 `SO_TIMESTAMPNS` isn't included; the `rawTimestamp` decoder still reads `SCM_TIMESTAMPNS` if a caller enables it through the raw option call.
 
