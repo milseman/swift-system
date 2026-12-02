@@ -8,7 +8,7 @@
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md)
 
-> Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal.
+> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal.
 
 > TODO (header): co-authors, if any.
 
@@ -18,15 +18,15 @@
 
 ## Introduction
 
-> TODO (prose): 2 to 4 sentences. Second pitch in the sockets series, after **Socket Descriptors for Swift System**. Adds `SocketAddress` with IPv4, IPv6 and Unix-domain views, host-address types, text parsing and printing, `getaddrinfo`/`getnameinfo`, resolution errors and interface index lookup, on all six platforms including Windows.
+This proposal is the second in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors). It adds `SocketAddress`, with IPv4, IPv6 and Unix-domain views; host-address types, with System's own text parsing and printing; name resolution (`getaddrinfo` and `getnameinfo`) with its own error type; and interface index and name lookup. Everything here ships on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
 
 ## Motivation
 
-> TODO (prose): working with socket addresses today means the C structs directly: `sockaddr_in`, `sockaddr_in6`, `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW` with UTF-16 strings. Adopters write each of these once per platform. The examples below are real adopter code at pinned commits, each followed by the same code with this pitch.
+Working with socket addresses today means working with the C structs directly: `sockaddr_in`, `sockaddr_in6` and `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW`, with UTF-16 strings. Adopters write each of these once per platform.
 
 ### Name resolution
 
-> TODO (prose): swift-corelibs-foundation's `Host` resolves names with two separate implementations, `GetAddrInfoW`/`GetNameInfoW` with UTF-16 buffers on Windows and `getaddrinfo`/`getnameinfo` elsewhere, with a `#if` inside the Unix path for the socket type's import shape and another for `getnameinfo`'s buffer-length type. `resolve` and `reverseLookup` are one code path on every platform, copy the results out (no `freeaddrinfo`), and throw a typed error.
+swift-corelibs-foundation's `Host` resolves names with two separate implementations: `GetAddrInfoW`/`GetNameInfoW` with UTF-16 buffers on Windows, and `getaddrinfo`/`getnameinfo` elsewhere, with one `#if` inside the Unix path for how the socket type imports and another for the type of `getnameinfo`'s buffer length.
 
 [swift-corelibs-foundation's `Host._resolve()`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Host.swift#L215-L345):
 
@@ -206,11 +206,11 @@ internal func _resolve() {
 }
 ```
 
-> TODO (prose): the WASI branch stays, because WASI is out of scope for this series. swift-nio's resolver has the same split ([`GetaddrinfoResolver.swift:138-246`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L246), with its WinSDK imports at [39-49](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L39-L49)), as does its [`makeAddressResolvingHost`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L539-L613), which also calls `gai_strerrorA` on Windows.
+With `resolve` and `reverseLookup`, there's one code path on every platform: the results are copied out (no `freeaddrinfo`), and failures throw a typed error. The WASI branch stays, because WASI is out of scope for this series. swift-nio's resolver has the same split ([`GetaddrinfoResolver.swift:138-246`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L246), with its WinSDK imports at [39-49](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L39-L49)), as does its [`makeAddressResolvingHost`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L539-L613), which also calls `gai_strerrorA` on Windows.
 
 ### Addresses as values
 
-> TODO (prose): adopters reach into the C structs to compare or classify addresses, and the field names differ on Windows (`sin_addr.S_un.S_addr` versus `sin_addr.s_addr`), so each access is wrapped in `#if`. The address types here are values with their own equality and classification, the same on every platform.
+Adopters reach into the C structs to compare or classify addresses, and the field names differ on Windows (`sin_addr.S_un.S_addr` rather than `sin_addr.s_addr`), so each access is wrapped in `#if`. With this proposal, addresses are values with their own equality and classification, the same on every platform.
 
 [swift-nio's `isMulticast`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L722-L746) (excerpt):
 
@@ -246,15 +246,17 @@ case .v6(let v6Addr):
     return SystemPackage.SocketAddress.IPv6(rawValue: v6Addr.address).address.isMulticast
 ```
 
-> TODO (prose): swift-nio has its own `SocketAddress`, which shadows System's inside NIO, so the module name qualifies it here. NIO's [`==`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) has the same `#if os(Windows)` at every `s_addr` access; `IPv4` and `IPv6` equality here compare the same fields NIO does.
+(swift-nio has its own `SocketAddress`, which shadows System's inside NIO, so the module name qualifies it here.) NIO's [`==`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) has the same `#if os(Windows)` at every `s_addr` access; `IPv4` and `IPv6` equality in this proposal compare the same fields NIO does.
 
 ### Constants and builders
 
-> TODO (prose): swift-corelibs-foundation defines `INADDR_ANY` and `INADDR_LOOPBACK` itself on the platforms whose modules don't import them ([`Port.swift:103-134`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134), shown in [SYS-0019](0019-socket-descriptor.md)); they become `SocketAddress.IPv4.Address.any` and `.loopback`. Its `fileprivate` `sockaddr_in`/`sockaddr_in6` builders ([`Port.swift:185-300`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L185-L300)) become `IPv4(address:port:)` and the Swift-named members on the C structs, and its `inet_pton` call ([`Port.swift:570`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L570)) becomes `IPv4.Address(_:)`. In swift-nio, [`init(ipAddress:port:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L375-L455) becomes `IPv4(_:port:)`/`IPv6(_:port:)`, and IPv6 zones work on Windows too (NIO [throws there](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L395-L399)); [`init(unixDomainSocketPath:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L344-L363) becomes `Unix(FilePath(path))`; and the [`if_nametoindex`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/Interfaces.swift#L179) calls become `NetworkInterface(named:)`. Pick one more before/after from these if the section needs it.
+The same goes for constants and builders. swift-corelibs-foundation defines `INADDR_ANY` and `INADDR_LOOPBACK` itself on the platforms whose modules don't import them ([`Port.swift:103-134`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134), shown in [SYS-0019](0019-socket-descriptor.md)); they become `SocketAddress.IPv4.Address.any` and `.loopback`. Its `fileprivate` `sockaddr_in`/`sockaddr_in6` builders ([`Port.swift:185-300`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L185-L300)) become `IPv4(address:port:)` and the Swift-named members on the C structs, and its `inet_pton` call ([`Port.swift:570`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L570)) becomes `IPv4.Address(_:)`. In swift-nio, [`init(ipAddress:port:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L375-L455) becomes `IPv4(_:port:)`/`IPv6(_:port:)`, and IPv6 zones work on Windows too (NIO [throws there](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L395-L399)); [`init(unixDomainSocketPath:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L344-L363) becomes `Unix(FilePath(path))`; and the [`if_nametoindex`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/Interfaces.swift#L179) calls become `NetworkInterface(named:)`.
 
 ## Proposed solution
 
-> TODO (prose): one paragraph naming `SocketAddress` (any address: `sockaddr_storage` plus a length), its views `IPv4`, `IPv6` and `Unix` (each stores exactly its C struct), the host types `IPv4.Address`/`IPv6.Address`, System's own text parsing and printing, `NetworkInterface`, `SocketAddress.resolve`/`reverseLookup`, and `AddressResolutionError`. Socket operations that take addresses come in the operations pitch.
+We introduce `SocketAddress`, which holds any socket address (a `sockaddr_storage` plus its length), and three views of it, `SocketAddress.IPv4`, `IPv6` and `Unix`, each of which stores exactly its C struct. The host types `IPv4.Address` and `IPv6.Address` hold an address without a port; System parses and prints them itself, the same on every platform. `NetworkInterface` names a network interface by its index. `SocketAddress.resolve` and `reverseLookup` wrap `getaddrinfo` and `getnameinfo`, and throw `AddressResolutionError`.
+
+Socket operations that take addresses come in [SYS-0021](0021-socket-operations.md).
 
 ## Detailed design
 
@@ -280,7 +282,7 @@ Entries with an unsafe type in their signature are written `@unsafe`. `withUnsaf
 
 `addrinfo`/`ADDRINFOW` stay internal: resolution copies its results out.
 
-> TODO (prose): the scalar aliases (`SocketLength`, `AddressFamily`) use released `CInterop`'s descriptive names (`DeviceID` for `dev_t`); the struct aliases follow `CInterop.Stat` and the January draft's `SockAddr`.
+The scalar aliases (`SocketLength`, `AddressFamily`) follow released `CInterop`'s descriptive names, such as `DeviceID` for `dev_t`; the struct aliases follow `CInterop.Stat` and the January draft's `SockAddr`.
 
 ### `SocketAddress`
 
@@ -650,7 +652,7 @@ System parses and prints addresses itself, in Swift, without `inet_pton`, `inet_
 
 - Divergence facts for the motivation: `inet_pton(AF_INET, "010.1.1.1")` is accepted by Darwin, OpenBSD and Android and rejected by glibc, musl and FreeBSD.
 
-> TODO (prose): no `ExpressibleByStringLiteral` in this pitch; see **Future directions**.
+There's no `ExpressibleByStringLiteral` in this proposal; see **Future directions**.
 
 ### `NetworkInterface`
 
@@ -820,7 +822,7 @@ Notes (System's behavior, plus platform facts for reviewers; doc comments note o
 - **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only. glibc, musl, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes `ResolutionFlags(rawValue: 0x1000_0000)`, the value of `AI_UNUSABLE`, which is a known constant not included. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
 - **Blocking:** both calls block, possibly for seconds, and can't be cancelled. They're thread-safe. They take no `retryOnInterrupt`, because they don't fail with `EINTR`. Run them off latency-sensitive threads (swift-nio offloads to a dispatch queue).
 
-> TODO (prose): `ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family; it's the January draft's name.
+`ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family; it's the January draft's name.
 
 ### `AddressResolutionError`
 
@@ -915,7 +917,7 @@ Notes (System's behavior, plus platform facts for reviewers; doc comments note o
 
 ### Descriptions
 
-> TODO (prose): one short paragraph. `ResolutionFlags` and `ReverseResolutionFlags` print as a list, like [SYS-0019](0019-socket-descriptor.md)'s option sets; `SocketAddress`, `IPv4`, `IPv6`, `Unix`, the host `Address` types and `NetworkInterface` print the text forms above; `AddressResolutionError` prints `gai_strerror` (Unix) or `FormatMessageW` (Windows).
+`ResolutionFlags` and `ReverseResolutionFlags` print as a list, like [SYS-0019](0019-socket-descriptor.md)'s option sets. `SocketAddress`, `IPv4`, `IPv6`, `Unix`, the host `Address` types and `NetworkInterface` print the text forms above. `AddressResolutionError` prints the system's message: `gai_strerror` on Unix, `FormatMessageW` on Windows.
 
 ### Platform availability
 
@@ -923,7 +925,7 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
-> TODO (prose): one sentence: Windows ships with the same API as Unix in this pitch.
+Windows ships with the same API as Unix in this proposal. The differences are underneath it.
 
 Addresses:
 
@@ -958,19 +960,19 @@ Errors:
 
 ## Source compatibility
 
-> TODO (prose): additive. New top-level names: `SocketAddress`, `NetworkInterface`, `AddressResolutionError`; new `CInterop` aliases; new members on imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`), which don't collide with swift-nio's internal or Foundation's `fileprivate` extensions. Network.framework's `IPv4Address` doesn't clash, because the host types are nested.
+This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). Those members don't collide with swift-nio's internal or swift-corelibs-foundation's `fileprivate` extensions, and Network.framework's `IPv4Address` doesn't clash, because the host types are nested.
 
 ## ABI compatibility
 
-> TODO (prose): additive and ABI-compatible.
+This proposal is additive and ABI-compatible with existing code.
 
 ## Implications on adoption
 
-> TODO (prose): can be adopted and un-adopted freely. Per-member flag availability (see **Platform availability**) needs `#if` where used. `resolve` blocks, so adopters keep their offload threads. IPv6 `description` text for IPv4-compatible addresses differs from Darwin's, glibc's and the BSDs' `inet_ntop` (RFC 5952).
+This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
+
+Some resolution flags exist only on some platforms (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`. `resolve` blocks, so adopters keep their offload threads. One visible difference: for IPv4-compatible IPv6 addresses, `description` follows RFC 5952, which differs from the `inet_ntop` of Darwin, glibc and the BSDs.
 
 ## Future directions
-
-> TODO (prose): short paragraph per item.
 
 - **String literals for IP addresses:** the January draft's design, `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. One constraint: an IPv6 literal accepts only a numeric zone, so a literal never looks up an interface. Adding the conformance later is compatible.
 - **Linux abstract Unix names:** `SocketAddress` already holds them losslessly; a later addition such as `SocketAddress(unixAbstractName:)` or `isUnixAbstract` is purely additive.
@@ -981,10 +983,6 @@ Errors:
 - **Ownership:** Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
 ## Alternatives considered
-
-In the lists below, "Lost" introduces why an alternative wasn't chosen.
-
-> TODO (prose): expand each bullet as needed.
 
 Address design:
 

@@ -8,7 +8,7 @@
 * Review: ([pitch, v1](https://forums.swift.org/t/pitch-socketdescriptor/90148))
 * Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) ([apple/swift-system#392](https://github.com/apple/swift-system/pull/392))
 
-> Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal and SYS-0020 to SYS-0023; see **The sockets series** below.
+> [sockets-spec.md](sockets-spec.md) is the source of truth for the API in this proposal and SYS-0020 to SYS-0023; see **The sockets series** below.
 
 #### Revision history
 
@@ -43,15 +43,19 @@ The full API spec, [sockets-spec.md](sockets-spec.md), is the source of truth fo
 
 ## Introduction
 
-> TODO (prose): 2 to 4 sentences. First pitch in the sockets series: `SocketDescriptor`, the constant types socket calls take, option levels and option names, and `SocketError`, on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows. Later pitches cover addresses and resolution, operations, socket options, and messages. v2 adds Windows and option names ([spec §1](sockets-spec.md#1-socketdescriptor-p1-settled) to [§5](sockets-spec.md#5-windows-platform-rules-p1-proposed-startup-settled)).
+We propose adding support for socket programming to Swift System, allowing systems-level Swift programs to create, configure, and communicate over network and local sockets on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
+
+This proposal is the first step: `SocketDescriptor`, nested types for the constants that socket calls take, option levels and option names, and `SocketError`. This revision (v2) adds Windows and the option names.
+
+Later proposals in this series cover addresses and name resolution, socket operations, messages, and socket options (see **The sockets series**).
 
 ## Motivation
 
-> TODO (prose): sockets are reached today through imported C APIs, which are error-prone, unwieldy, and spelled differently per C library. v1's opening paragraph can stay. The examples below are v1's, re-pinned to current commits, plus two new ones for v2 (option names and Windows).
+Socket programming is essential for building networked applications, servers, and systems software. Currently, this functionality is accessed through imported C APIs, which are error-prone and unwieldy, and which are spelled differently in each C library, so cross-platform code repeats itself once per platform.
 
 ### More portable constant spellings
 
-> TODO (prose): v1's framing: even the constants alone show the potential for cleanup. swift-corelibs-foundation defines two constants per C library.
+This proposal covers the socket types and their constants; socket operations come in later proposals. Even with this subset, we can see potential for cleanup.
 
 [swift-corelibs-foundation plays an import dance](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134) to define a couple of constants:
 
@@ -99,7 +103,7 @@ fileprivate let FOUNDATION_SOCK_STREAM = SocketDescriptor.ConnectionType.stream.
 fileprivate let FOUNDATION_IPPROTO_TCP = SocketDescriptor.ProtocolID.tcp.rawValue
 ```
 
-> TODO (prose): the `INADDR_ANY` and `INADDR_LOOPBACK` definitions go away with [SYS-0020](0020-socket-addresses-and-resolution.md) (`SocketAddress.IPv4.Address.any`, `.loopback`).
+(The `INADDR_ANY` and `INADDR_LOOPBACK` definitions go away with [SYS-0020](0020-socket-addresses-and-resolution.md)'s `SocketAddress.IPv4.Address.any` and `.loopback`.)
 
 [swift-nio defines the socket creation flags](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Linux.swift#L182-L191) once per C library:
 
@@ -123,11 +127,11 @@ static let SOCK_CLOEXEC = SocketDescriptor.OpenOptions.closeOnExec.rawValue
 static let SOCK_NONBLOCK = SocketDescriptor.OpenOptions.nonBlocking.rawValue
 ```
 
-> TODO (prose): the use sites improve further once operations take these types directly ([SYS-0021](0021-socket-operations.md)), and the `.rawValue`s go away.
+And once the operations in [SYS-0021](0021-socket-operations.md) take these types directly, the use sites improve further, and the `.rawValue`s go away.
 
 ### Option names that differ per platform
 
-> TODO (prose): some option names aren't imported at all, or are spelled differently per platform, so adopters write C shims. On Darwin, `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` are defined only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them, and swift-nio compiles a C shim to get them. System supplies the values itself.
+Some option names aren't imported into Swift at all, or are spelled differently on each platform, so adopters write C shims to get them. On Darwin, `IPV6_RECVPKTINFO` and `IPV6_DONTFRAG` are defined only when `__APPLE_USE_RFC_3542` is set, so the Darwin module doesn't import them. This proposal supplies those values itself.
 
 [swift-nio picks the packet-info option per platform](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L544-L567), through three C shim modules:
 
@@ -167,7 +171,7 @@ static let IP_RECVPKTINFO = SocketDescriptor.IPOption.receivePacketInfo.rawValue
 static let IPV6_RECVPKTINFO = SocketDescriptor.IPv6Option.receivePacketInfo.rawValue
 ```
 
-> TODO (prose): FreeBSD and OpenBSD have no IPv4 packet-info option (they use `receiveDestinationAddress` and `receiveInterface`), so `IPOption.receivePacketInfo` doesn't exist there, and code that sets it keeps its `#if`, but the condition now says why. `IP_PKTINFO` and `IPV6_PKTINFO` here are control-message types, which [SYS-0022](0022-socket-messages.md) covers.
+FreeBSD and OpenBSD have no IPv4 packet-info option (they use `receiveDestinationAddress` and `receiveInterface` instead), so `IPOption.receivePacketInfo` doesn't exist there. Code that sets it still needs an `#if`, but now the condition says why. (`IP_PKTINFO` and `IPV6_PKTINFO` above are control-message types, which [SYS-0022](0022-socket-messages.md) covers.)
 
 [swift-nio's `ipv6_dontfrag`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L473-L487) needs the same shim, and exists only on Darwin and Linux:
 
@@ -203,7 +207,7 @@ extension NIOBSDSocket.Option {
 
 ### Windows
 
-> TODO (prose): v1 left Windows out; forum feedback (Saleem, Jonathan) asked for it in the first pitch, because the type mappings were NIO's main friction on Windows. Today NIO keeps separate Unix and Windows paths even for the shutdown constants, and the shared constant definitions trap on Windows.
+The first version of this pitch left Windows out. [Forum feedback](https://forums.swift.org/t/pitch-socketdescriptor/90148) asked for Windows in the first pitch, because mapping Winsock's types was a major source of friction for swift-nio on Windows. Today, even NIO's shutdown constants have separate Unix and Windows paths, and its shared definitions trap on Windows.
 
 [swift-nio defines the shutdown constants](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L456-L512) once per C library, with stubs that trap on Windows (excerpt; `@usableFromInline` and `UIO_MAXIOV` lines omitted):
 
@@ -287,11 +291,11 @@ extension Shutdown {
 }
 ```
 
-> TODO (prose): once [SYS-0021](0021-socket-operations.md)'s `shutdown(_:)` takes `ShutdownKind` directly, the mapping goes away entirely.
+Once [SYS-0021](0021-socket-operations.md)'s `shutdown(_:)` takes a `ShutdownKind` directly, this mapping goes away entirely.
 
 ### Checking that a descriptor is a socket
 
-> TODO (prose): v1's text: one operation this pitch does include is testing whether a file descriptor is a socket (Unix only).
+One operation that we do pitch here is testing whether a file descriptor is a socket (on Unix; a Windows `SOCKET` isn't a C runtime file descriptor).
 
 Today, System can tell whether a file descriptor refers to a socket, using `stat` ([SYS-0006](https://github.com/apple/swift-system/blob/main/Proposals/0006-system-stat.md)):
 
@@ -308,7 +312,11 @@ let socket = try SocketDescriptor(fd)   // throws Errno.notSocket or Errno.badFi
 
 ## Proposed solution
 
-> TODO (prose): one paragraph naming `SocketDescriptor`; the six constant types (`Domain`, `ConnectionType`, `ProtocolID`, `OpenOptions`, `MessageFlags`, `ShutdownKind`); `OptionLevel` and the seven option-name types; and `SocketError`. Operations, addresses, option get and set, and messages come in later pitches ([spec "Pitch views"](sockets-spec.md#pitch-views)).
+We introduce `SocketDescriptor`, a descriptor type that is known to refer to a socket, and six nested types for the constants that socket calls take: `Domain`, `ConnectionType` and `ProtocolID` (the arguments to `socket()`), `OpenOptions` (flags applied when a socket is created or accepted), `MessageFlags` (flags for sending and receiving) and `ShutdownKind` (the argument to `shutdown()`).
+
+We also introduce `OptionLevel` and one option-name type per level (`SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption` and `MPTCPOption`), and `SocketError`, the error that socket calls throw: `Errno` on Unix and `Win32.SocketError` on Windows.
+
+Socket operations, addresses, option get and set, and messages come in the later proposals of this series.
 
 ## Detailed design
 
@@ -761,7 +769,7 @@ extension SocketDescriptor {
 
 Option names are unique only within a level, so there is one name type per level. Each type implies its level.
 
-> TODO (prose): the option-name types have the constant types' conformances. Each exists where its level does: `LocalOption` on Darwin and FreeBSD, `MPTCPOption` on glibc Linux, the rest everywhere. This follows released System's platform-specific types (`FileFlags`, `Mach`, `IORing`); `OpenOptions` exists everywhere because `open` and `accept` take it on every platform ([spec §3](sockets-spec.md#3-option-levels-and-names-p1-proposed)).
+The option-name types have the same conformances as the constant types. Each exists where its option level does: `LocalOption` on Darwin and FreeBSD, `MPTCPOption` on Linux with glibc, and the rest everywhere. This follows released System, which compiles platform-specific types such as `FileFlags`, `Mach` and `IORing` only where they apply. `OpenOptions` is different: it exists everywhere, because `open` and `accept` take it on every platform.
 
 #### `SocketOption`
 
@@ -1386,7 +1394,7 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Windows
 
-> TODO (prose): one opening sentence; then these facts.
+Windows ships in this proposal alongside Unix. Winsock follows BSD sockets closely, but differs in its handle type, its error codes and its startup.
 
 ### `SocketDescriptor`
 
@@ -1422,19 +1430,23 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ## Source compatibility
 
-> TODO (prose): additive and source-compatible. Adds two top-level names, `SocketDescriptor` and `SocketError`; other types nest in `SocketDescriptor` or `Win32`. Note v1-to-v2 changes for anyone who adopted v1's draft: Android `mptcp` removed.
+This proposal is additive and source-compatible with existing code. It adds two top-level names, `SocketDescriptor` and `SocketError`; the other types are nested in `SocketDescriptor` or in `Win32`.
+
+For anyone who adopted v1's draft: `ProtocolID.mptcp` is no longer available on Android.
 
 ## ABI compatibility
 
-> TODO (prose): additive and ABI-compatible.
+This proposal is additive and ABI-compatible with existing code.
 
 ## Implications on adoption
 
-> TODO (prose): as v1; constants exist only where headers define them and kernels support them, so cross-platform code guards those uses with `#if`, as for `FileDescriptor.PipeOptions.closeOnFork`. Windows code uses `SocketError` rather than `Errno`.
+This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
+
+Constants are available only on the platforms whose C libraries define them and whose kernels support them (see **Platform availability** in the Appendix). Cross-platform code guards those uses with `#if`, as it already does for `FileDescriptor.PipeOptions.closeOnFork`. On Windows, socket calls throw `SocketError` (`Win32.SocketError`), not `Errno`.
 
 ## Future directions
 
-> TODO (prose): update v1's table. Windows is now in this pitch.
+Here's what comes next, in this series and beyond:
 
 - Socket addresses and address resolution (`getaddrinfo`, `getnameinfo`) ([SYS-0020](0020-socket-addresses-and-resolution.md)).
 - Socket operations, including non-blocking mode ([SYS-0021](0021-socket-operations.md)).
@@ -1445,117 +1457,143 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 ### WASI
 
-> TODO (prose): as v1 (wasi-libc defines a subset; WASI 0.2 can create IPv4 and IPv6 sockets, preview 1 only uses host-provided sockets).
+Supporting WASI is future work. wasi-libc defines a subset of these constants, and what sockets can do on WASI depends on its version: WASI 0.2 and later can create IPv4 and IPv6 sockets, while preview 1 can only use sockets provided by the host.
 
 ## Alternatives considered
 
-In the lists below, "Lost" introduces why an alternative wasn't chosen.
-
-> TODO (prose): narrative for each item below.
-
 ### Extension on `FileDescriptor`
 
-- Socket operations directly on `FileDescriptor`. Lost: namespace pollution, no type safety (`listen()` on a regular file), and no documented intent.
+We considered adding socket operations directly to `FileDescriptor`:
+
+```swift
+extension FileDescriptor {
+    public func bind(to address: SocketAddress) throws
+    public func listen(backlog: Int) throws
+    // ...
+}
+```
+
+This approach has drawbacks:
+
+- **Namespace pollution**: Socket operations would clutter `FileDescriptor`'s API for non-socket uses
+- **Type safety**: Nothing prevents calling `listen()` on a regular file
+- **Intent documentation**: A separate type makes socket usage explicit
+
+We chose `SocketDescriptor` for cleaner namespacing, better type safety, and clearer documentation of intent.
 
 ### Noncopyable `SocketDescriptor`
 
-Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
+We considered making `SocketDescriptor` `~Copyable`. We instead propose a copyable `SocketDescriptor`, following `FileDescriptor`.
+
+The benefit of a noncopyable descriptor is that the compiler prevents double close and use-after-close. These bugs are dangerous because a closed descriptor's number can be reused immediately by an unrelated `open`, `socket`, or `accept`, so a stale descriptor silently refers to the wrong resource.
+
+However, descriptors in the general case do not have lifetimes that can be statically modeled with non-copyable types. The OS manages descriptor lifetimes dynamically, through explicit calls such as `dup` and `close` and by passing descriptors between processes. A noncopyable type can express only a subset of these lifetimes: it defines out some bugs, but it also defines out important and plausible uses. For example, I/O code may keep the same descriptor in several places at once, such as an event loop's registry and a connection object. Some descriptors (e.g. received by C code), may have no clear owner in the program at all.
+
+System's lifetime support facilities should be an opt-in to greater-but-constrained safety, not an opt-out that removes all the other guards. With only a noncopyable `SocketDescriptor`, code that doesn't fit a statically-linear lifetime model would drop down to the raw `CInt`, giving up System's strong types, `Errno` errors, and `EINTR` retry along with lifetime checking.
+
+This is especially important for incremental adoption: a copyable type can be adopted one call site at a time. A noncopyable one potentially requires rearchitecting major portions of code. If incremental adoption entails frequent use of escape hatches, it can create a situation where the net result is less safe (akin to ["Cross-Language Attacks," NDSS 2022](https://www.ndss-symposium.org/wp-content/uploads/2022-78-paper.pdf)).
+
+System is a strongly typed, error-throwing, but faithful representation of low-level OS concepts. It is not an end-developer-facing library for I/O. Libraries built on System, which typically present their own (sometimes cross-platform) I/O abstractions, are better placed to define their common path and the lifetime model that fits those abstractions, as well as their escape hatches.
+
+Future work could include an additional higher-level owned type, owning wrappers, etc. For example, System today has the opt-in `FileDescriptor.closeAfter(_:)`, which predates non-copyable types. Furthermore, dependent-lifetime types in Swift (still under development) could provide an even better model for opt-in facilities in System and/or for those future I/O libraries to use.
+
+Since v1, Jonathan Flat [has agreed](https://forums.swift.org/t/pitch-socketdescriptor/90148/15) that `SocketDescriptor` should be copyable, with owned or linear types added later as wrappers. Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is being discussed separately for all of System's descriptor types.
 
 ### Names
 
-- `OpenOptions` as `SocketFlags`, `CreationOptions` or `TypeFlags`. Lost: `OpenOptions` follows `FileDescriptor.OpenOptions`, `PipeOptions` and `DuplicateOptions`, named for the call that takes them.
-- `ConnectionType` as `Style`, `Semantics`, `Kind` or `SocketType`. Lost: `SocketType` repeats `Socket` inside `SocketDescriptor`; `ConnectionType` is the name earlier drafts used.
-- `SocketOption` repeats "Socket" inside `SocketDescriptor`. Kept: the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name.
-- `SocketOption.dontRoute` (January draft). Renamed `doNotRoute`, to match `MessageFlags.doNotRoute`.
-- `MessageFlags.none` (January draft). Dropped; `[]` instead, following released System.
-- `IPOption.dontFragment` and `UDPOption.segment`. Renamed `doNotFragment`, to match the posted `doNotRoute`, and `segmentSize`, naming the value's role.
+Some alternative names for `OpenOptions` could be: `SocketFlags`, `CreationOptions`, `TypeFlags`, etc. `OpenOptions` follows `FileDescriptor.OpenOptions`, `PipeOptions` and `DuplicateOptions`, named for the call that takes them.
+
+`datagram` and `raw` are connectionless, so the name `ConnectionType` fits only some of its members. C and POSIX call this argument the socket *type*, and the GNU C Library manual calls it the *communication style*. Alternatives include `Style`, `Semantics` and `Kind`; `SocketType` would repeat `Socket` inside `SocketDescriptor`. This proposal keeps `ConnectionType`, the name used by earlier drafts of this API.
+
+`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it's the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s name, and we keep it. Following the posted `doNotRoute`, the January draft's `SocketOption.dontRoute` becomes `doNotRoute`, and `IPOption.dontFragment` becomes `doNotFragment`; `UDPOption.segment` becomes `segmentSize`, naming the value's role. The January draft's `MessageFlags.none` is dropped in favor of `[]`, following released System.
 
 ### `OpenOptions` unavailable on Darwin
 
-- Lost: keeping the type everywhere means `open(_:_:protocol:options:)` and `pair` have the same signature on every platform. `accept(options:)` ([SYS-0021](0021-socket-operations.md)) is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`, so on Darwin it waits for an SDK that declares `accept4`.
+Since `OpenOptions` has no members on Darwin, it could be unavailable there instead. This proposal keeps the type available on every platform so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` is unavailable on Linux.
+
+(`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
 ### Windows-only gaps left out of the declaration
 
-- Omitting `fileDescriptor`, `init(_:)` and `init(unchecked:)` on Windows. Lost: `@available(Windows, unavailable, message:)` tells a caller why, as released System marks its Windows gaps.
+We could have left `fileDescriptor`, `init(_:)` and `init(unchecked:)` out of the declaration on Windows. Instead they're declared unavailable with a message, as released System marks its Windows gaps, so a call explains why rather than failing with "no member".
 
 ### `routing` on Linux
 
-- Keep `routing` everywhere with a note, or add a separate `netlink` constant. Lost: Linux's `PF_ROUTE` is `PF_NETLINK`, whose routing protocol uses a different message format.
+On Darwin and the BSDs, `PF_ROUTE` is the routing socket. On Linux, `PF_ROUTE` is defined as `PF_NETLINK`, a general kernel messaging family whose routing protocol uses a different message format, so code written for the routing socket wouldn't work there. This proposal makes `routing` unavailable on Linux and Android. Alternatives were to keep `routing` available everywhere with a note, or to add a separate `netlink` constant for Linux.
 
 ### An `invalid` socket constant
 
-- Lost: `FileDescriptor` has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Jonathan Flat's Win32 handle proposal, [apple/swift-system#392](https://github.com/apple/swift-system/pull/392)) rejects `.invalid` because every operation on it would fail. Calls that return a socket throw instead.
+We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix). `FileDescriptor` has no sentinel, and [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) (Jonathan Flat's Win32 handle proposal, [apple/swift-system#392](https://github.com/apple/swift-system/pull/392)) rejects `.invalid` because every operation on it would fail. Calls that return a socket throw instead.
 
 ### One option-name type for all levels
 
-- A single option type, as the January draft's raw `getOption(_:_:)` takes a level and a bare `CInt`. Lost: option names are unique only within a level, so each name type implies its level.
+A single option-name type, as the January draft's raw `getOption(_:_:)` takes a level and a bare `CInt`, would let a name be used with the wrong level. Option names are unique only within a level, so each name type implies its level.
 
 ### `LocalOption` and `MPTCPOption` on every platform
 
-- Declaring both types everywhere, empty where their level doesn't exist, as `OpenOptions` is. Lost: neither appears in an operation's signature (the `local` and `mptcp` levels have no per-level calls), and `OptionLevel.local`/`.mptcp` need `#if` anyway, so an empty type buys no portable code. Adding a platform later is additive; removing one isn't.
-- Declaring them everywhere but unavailable with a message, as released `StatFS` is on Windows. Lost: off Apple platforms and Windows this needs `#if` plus `@available(*, unavailable)` anyway.
+We considered declaring both types on every platform, empty where their level doesn't exist, as `OpenOptions` is. But neither appears in an operation's signature (the `local` and `mptcp` levels have no per-level calls), and `OptionLevel.local` and `.mptcp` need `#if` anyway, so an empty type buys no portable code. Adding a platform later is additive; removing one isn't.
+
+Declaring them everywhere but unavailable with a message, as released `StatFS` is on Windows, would still need `#if` plus `@available(*, unavailable)` off Apple platforms and Windows.
 
 ### One member per platform spelling
 
-- Separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, `IP_DONTFRAG` and `IP_DONTFRAGMENT`. Lost: where the option means the same thing, one member maps per platform, as `ProtocolID.ipv4` and the January draft's `keepAliveIdle` do.
+Where a platform spells an option differently but it means the same thing, one member maps to each platform's constant, as `ProtocolID.ipv4` and the January draft's `keepAliveIdle` do. The alternative is separate members for `TCP_KEEPALIVE` and `TCP_KEEPIDLE`, `IP_RECVPKTINFO` and `IP_PKTINFO`, and `IP_DONTFRAG` and `IP_DONTFRAGMENT`.
 
 ### More option names
 
-- `IP_TTL`, `IP_TOS`. Lost: not POSIX, and no package sets them (see **Appendix**, known constants not included).
+`IP_TTL` and `IP_TOS` are left out: they aren't POSIX, and no surveyed package sets them (see **Known constants not included** in the Appendix).
 
 ### Members a platform ignores
 
-- Keeping `MessageFlags.doNotRoute` on OpenBSD and `SocketOption.doNotRoute` on Windows. Lost: the platform documents them as ignored.
+OpenBSD and Windows document `MSG_DONTROUTE` and `SO_DONTROUTE`, respectively, as ignored, so `MessageFlags.doNotRoute` is unavailable on OpenBSD and `SocketOption.doNotRoute` on Windows, rather than silently doing nothing.
 
 ### Members that need a kernel module
 
-- Leaving out `keyManagement` where it needs a module (FreeBSD `ipsec`, Linux `CONFIG_NET_KEY`), and Linux `mptcp`. Lost: the shipped kernel's stock modules provide them, so they stay with a note.
+`keyManagement` needs a kernel module on FreeBSD (`ipsec`) and Linux (`CONFIG_NET_KEY`), as does Linux `mptcp`. They stay, with a note, because the shipped kernel's stock modules provide them.
 
 ### `ProtocolID.mptcp` on Android
 
-- Lost: Android's headers define it, but no Android kernel enables MPTCP, and it can't be a vendor module.
+Android's headers define `IPPROTO_MPTCP`, but no Android kernel enables MPTCP, and it can't be a vendor module, so `ProtocolID.mptcp` is unavailable on Android.
 
 ### Windows errors as `Errno`
 
-- Lost: the conversion would be lossy, because Windows `Errno` mostly holds C runtime values, not Winsock's. An explicit conversion could still be added later.
+We considered having socket calls throw `Errno` on Windows too. That conversion would be lossy, because Windows `Errno` mostly holds C runtime values, not Winsock's. An explicit conversion could still be added later.
 
 ### Naming every Winsock code
 
-- Lost: `Win32.SocketError` names the startup and lookup codes; other Windows-only codes stay unnamed. `WSAECANCELLED` has no BSD counterpart, so it doesn't take `canceled`.
+`Win32.SocketError` names the codes that share a BSD name, plus the startup and lookup codes; other Windows-only codes stay unnamed and are reachable through `rawValue`. `WSAECANCELLED` has no BSD counterpart, so it doesn't take the name `canceled`.
 
 ### Importing the Winsock submodule
 
-- Lost: its path differs between Swift 6.1 to 6.3 and main; importing `WinSDK` builds with both.
+System imports `WinSDK` rather than its Winsock submodule, whose path differs between Swift 6.1 to 6.3 and main; importing `WinSDK` builds with both.
 
 ### Value-preserving conversions between `Win32.SocketError` and `Win32Error`
 
-- Lost to bit-pattern conversions: `Win32Error.rawValue` is a `DWORD`, and a value-preserving conversion to `CInt` traps at or above `0x80000000`, which includes [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)'s synthesized codes.
+Conversions between `Win32.SocketError` and `Win32Error` are bit-pattern conversions. `Win32Error.rawValue` is a `DWORD`, and a value-preserving conversion to `CInt` would trap at or above `0x80000000`, which includes [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)'s synthesized codes.
 
 ### A top-level Windows error type
 
-- `Win32SocketError`, top-level like the Win32 proposal's `Win32Error`. Lost to the nested `Win32.SocketError`.
+We considered a top-level `Win32SocketError`, like the Win32 proposal's top-level `Win32Error`, and chose the nested `Win32.SocketError`.
 
 ### `OpenOptions` empty on Windows
 
-- Lost: Windows sockets are inheritable by default, and `WSA_FLAG_NO_HANDLE_INHERIT` gives `closeOnExec` its meaning there, as `O_NOINHERIT` does for `FileDescriptor.OpenOptions`.
+`OpenOptions` could have no members on Windows. But Windows sockets are inheritable by default, and `WSA_FLAG_NO_HANDLE_INHERIT` gives `closeOnExec` its meaning there, as `O_NOINHERIT` does for `FileDescriptor.OpenOptions`.
 
 ### `MessageFlags.noSignal` unavailable on Windows
 
-- Lost: Windows raises no signal, so a member with no effect lets the same `send` call compile everywhere.
+`MessageFlags.noSignal` could be unavailable on Windows. Windows raises no signal, so a member with no effect lets the same `send` call compile everywhere.
 
 ### Who starts Winsock
 
-> TODO (prose): narrative. [spec §5](sockets-spec.md#5-windows-platform-rules-p1-proposed-startup-settled).
+Winsock must be started with `WSAStartup` before any other Winsock call. We propose that System start it itself, lazily, on the first call that touches Winsock, once per process, and never clean it up. This follows Rust's standard library (`library/std/src/sys/pal/windows/winsock.rs`: `call_once_force`; cleanup is a no-op, because "exiting the process will cause the OS to clean everything for us, which is faster"), Go (`src/internal/poll/fd_windows.go`: `InitWSA = sync.OnceFunc`, "to avoid loading ws2_32.dll when net is not used"), Chromium (`net/base/winsock_init.cc`, which never cleans up, because "Worker pool threads that use the Windows Sockets API may still be running at shutdown") and swift-corelibs-foundation (`CFSocket.c`: lazy, once).
 
-- At load time, as swift-nio does (`Sources/CNIOWindows/WSAStartup.c`, a `.CRT$XCU` initializer). Lost: Microsoft's `WSAStartup` page says it "should not be called from the DllMain function in a application DLL. This can potentially cause deadlocks", and a DLL's C runtime initializers run inside `DllMain`. swift-nio also calls `_exit` when startup fails.
-- The caller calls it, as in C. Lost: every adopter must remember, and forgetting gives `WSANOTINITIALISED`.
-- An explicit opt-in call, for example to surface a failure early. Not now; adding it later is additive.
-- Calling `WSACleanup`, for example at exit. Lost: process exit cleans up, and threads may still be using sockets at shutdown (Chromium's reason, below).
-- Precedent for lazy, once, no cleanup: Rust's standard library (`library/std/src/sys/pal/windows/winsock.rs`: `call_once_force`; cleanup is a no-op, because "exiting the process will cause the OS to clean everything for us, which is faster"); Go (`src/internal/poll/fd_windows.go`: `InitWSA = sync.OnceFunc`, "to avoid loading ws2_32.dll when net is not used"); Chromium (`net/base/winsock_init.cc`: never cleans up, because "Worker pool threads that use the Windows Sockets API may still be running at shutdown"); swift-corelibs-foundation (`CFSocket.c`: lazy, once).
+swift-nio instead starts Winsock at load time, from a C runtime initializer (`Sources/CNIOWindows/WSAStartup.c`, `.CRT$XCU`), and exits the process if startup fails. But Microsoft's `WSAStartup` page says it "should not be called from the DllMain function in a application DLL. This can potentially cause deadlocks", and a DLL's C runtime initializers run inside `DllMain`.
+
+Leaving it to the caller, as in C, means every adopter must remember, and forgetting gives `WSANOTINITIALISED`. Calling `WSACleanup`, for example at exit, buys nothing: process exit cleans up, and threads may still be using sockets at shutdown (Chromium's reason). An explicit opt-in call, for example to surface a startup failure early, could be added later.
 
 ### Each later pitch adding its own members to these types
 
-- Lost: v2 carries every addition, so each constant type is reviewed complete in one place.
+Each later proposal could add its own members to these types. Instead v2 carries every addition, so each constant type is reviewed complete in one place.
 
 ## Open questions
 
@@ -1691,4 +1729,40 @@ Reference for reviewers and the implementation ([spec §3](sockets-spec.md#3-opt
 
 ### Other descriptor kinds
 
-> TODO (prose): carry over v1's `TerminalDescriptor` and `DirectoryDescriptor` illustration unchanged.
+We are not yet pitching these, but for illustration purposes here are some other descriptor-like types in System's future:
+
+```swift
+/// A descriptor that refers to a terminal.
+@frozen
+public struct TerminalDescriptor: RawRepresentable, Sendable, Hashable, Codable {
+  public let rawValue: CInt
+  public init(rawValue: CInt)
+
+  /// The file descriptor for this terminal.
+  public var fileDescriptor: FileDescriptor { get }
+
+  /// Throws `Errno.inappropriateIOCTLForDevice` if `fd` isn't a terminal.
+  ///
+  /// The corresponding C function is `isatty`.
+  public init(_ fd: FileDescriptor) throws(Errno)
+
+  public init(unchecked fd: FileDescriptor)
+}
+
+/// A descriptor that refers to an open directory.
+@frozen
+public struct DirectoryDescriptor: RawRepresentable, Sendable, Hashable, Codable {
+  public let rawValue: CInt
+  public init(rawValue: CInt)
+
+  /// The file descriptor for this directory.
+  public var fileDescriptor: FileDescriptor { get }
+
+  /// Throws `Errno.notDirectory` if `fd` isn't a directory.
+  ///
+  /// The corresponding C function is `fstat`.
+  public init(_ fd: FileDescriptor) throws(Errno)
+
+  public init(unchecked fd: FileDescriptor)
+}
+```
