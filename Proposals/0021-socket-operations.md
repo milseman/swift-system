@@ -158,7 +158,7 @@ while sent < bufSize {
 return sent
 ```
 
-`.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11; on Windows it has no effect, so the same line compiles everywhere. `send` also retries `EINTR` itself.
+`.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11. `send` also retries `EINTR` itself.
 
 ### More candidates
 
@@ -475,7 +475,9 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 
 ### SIGPIPE
 
-> TODO (prose): on Unix, sending on a connection the peer has closed raises SIGPIPE, which by default ends the process with no error. `send` passes exactly the caller's flags, as `FileDescriptor.write` does; the docs list the opt-outs. `.noSignal` has no effect on Windows, so the same code compiles everywhere. POSIX: `EPIPE` "shall still be returned" when `MSG_NOSIGNAL` suppresses the signal.
+> TODO: open question: `MessageFlags.noSignal` is unavailable on Windows ([SYS-0019](0019-socket-descriptor.md)), so portable code that passes `.noSignal` needs `#if`. Decide whether `send` suppresses SIGPIPE itself (Rust's standard library does, with `MSG_NOSIGNAL` on its stream writes), which would make `.noSignal` unnecessary in portable code, or keep passing the caller's flags unchanged and document the `#if`.
+
+> TODO (prose): on Unix, sending on a connection the peer has closed raises SIGPIPE, which by default ends the process with no error. `send` passes exactly the caller's flags, as `FileDescriptor.write` does; the docs list the opt-outs. POSIX: `EPIPE` "shall still be returned" when `MSG_NOSIGNAL` suppresses the signal.
 
 | Platform | `MessageFlags.noSignal` (`MSG_NOSIGNAL`) | `SocketOption.noSigPipe` (`SO_NOSIGPIPE`; set with [SYS-0023](0023-socket-options.md)) | Other |
 |---|---|---|---|

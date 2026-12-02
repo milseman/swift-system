@@ -18,7 +18,7 @@
 
 This proposal is the fifth in the sockets series. It is reviewed in parallel with socket operations ([SYS-0021](0021-socket-operations.md)). It adds getting and setting socket options: `Bool` and integer forms per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
 
-The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option`, `LocalOption` and `MPTCPOption`) are [SYS-0019](0019-socket-descriptor.md)'s types; this proposal adds the calls that read and write them.
+The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option` and `LocalOption`) are [SYS-0019](0019-socket-descriptor.md)'s types; this proposal adds the calls that read and write them.
 
 ## Motivation
 
@@ -296,7 +296,7 @@ extension SocketDescriptor {
 
 System keeps an internal table of each option's C type and width on each platform, and the integer forms convert to that width. Giving a number to an option known not to be an integer traps, in all builds, as does a value that doesn't fit. Names made with `init(rawValue:)` aren't in the table, so they're sent as C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
 
-`LocalOption` and `MPTCPOption` get no per-level calls: their options are get-only structs, so callers use the raw form (or `peerCredentials()`).
+`LocalOption` gets no per-level calls: its options are get-only structs, so callers use the raw form (or `peerCredentials()`).
 
 What the system does with a value of the wrong width:
 
@@ -535,7 +535,7 @@ Option get and set:
 - **A debug-only check for non-integer options**: lost; release builds would send an `int` where the kernel expects a struct, and Windows accepts an integer timeout, so code would work there and fail elsewhere.
 - **One overloaded option call for all levels**: lost; some names exist at two levels (`.multicastLoop`).
 - **Passing `Int` options at Swift's width**: lost; an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
-- **Typed calls for the `local` and `mptcp` levels**: lost; their options are get-only structs.
+- **Typed calls for the `local` level**: lost; its options are get-only structs.
 
 The integer forms' corner cases, each a cost of the typed forms:
 
