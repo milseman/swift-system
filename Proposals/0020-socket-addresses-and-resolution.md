@@ -352,7 +352,7 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
 Notes:
 
 - **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. Larger on OpenBSD.
-- **Lengths:** a length above `capacity` traps (no kernel returns one for a supported family; the largest is a Linux `AF_UNIX` name at 111 bytes). On Windows and 32-bit Android, where `socklen_t` is signed, a negative length traps.
+- **Lengths:** `init(address:length:)` traps on a length outside `0...capacity`; `init(unsafeUninitializedCapacity:)` and `withUnsafeMutablePointer` clamp the length to `0...capacity`.
 - **Equality and hashing:** `ipv4`, `ipv6` and `unix` families compare through their views' equality, so a kernel-returned address equals a user-built one even when `sin_zero`, `sa_len` or the stored length differ. Other families, and IP or Unix addresses whose view is `nil`, compare length and bytes in `0..<length`, skipping `sa_len`. Empty addresses are equal. `hash(into:)` hashes the same components.
 - **`description`:** IPv6 shows a numeric zone when the scope ID is nonzero (`[fe80::1%4]:80`). Linux abstract names print as `@name`, with non-printable bytes as `\xHH`.
 
@@ -529,7 +529,7 @@ extension SocketAddress {
 Notes:
 
 - **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
-- **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix, so `IPv4.Address` serves directly as a socket option value (`IP_MULTICAST_IF` takes an `in_addr`). `IPv6` and `IPv6.Address` don't: `in6_addr` is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions. Windows `IN_ADDR` is a union too, so on Windows `IPv4` doesn't declare it either.
+- **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` declare it on Unix. `IPv6` and `IPv6.Address` don't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` doesn't declare it either.
 - **`rawValue`** follows `Stat`: public, mutable, not validated.
 - **Ports** are in host byte order everywhere.
 - **Equality:** `IPv4` compares family, port and address, ignoring `sin_zero` and `sin_len`. `IPv6` is strict: family, port, the whole `sin6_flowinfo`, address and scope ID. The host `Address` types compare their bits. swift-nio uses the same semantics.
@@ -946,7 +946,7 @@ Windows ships with the same API as Unix in this proposal. The differences are un
 Addresses:
 
 - Every type maps one-to-one onto a Winsock struct. `SocketAddress` stores `SOCKADDR_STORAGE` (128 bytes); the family is a 16-bit `ADDRESS_FAMILY`; there's no `sa_len`.
-- `in_addr` is a union (`S_un.S_addr`), `in6_addr` is `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
+- `in_addr` holds its address in a union (`S_un.S_addr`), `in6_addr` in `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
 - `sockaddr_un` comes from `afunix.h`. `AF_UNIX` needs Windows 10 version 1803 or later, stream sockets only. Same 108-byte `sun_path`, no `sun_len`.
 
 Text forms:

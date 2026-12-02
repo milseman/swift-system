@@ -763,7 +763,7 @@ extension SocketDescriptor {
 
 Option names are unique only within a level, so there is one name type per level. Each type implies its level.
 
-The option-name types have the same conformances as the constant types. Each exists where its option level does: `LocalOption` on Darwin and FreeBSD, and the rest everywhere. This follows released System, which compiles platform-specific types such as `FileFlags`, `Mach` and `IORing` only where they apply. `OpenOptions` is different: it exists everywhere, because `open` and `accept` take it on every platform.
+The option-name types have the same conformances as the constant types. Each exists where its option level does: `LocalOption` on Darwin and FreeBSD, and the rest everywhere. This follows released System, which compiles platform-specific types such as `FileFlags`, `Mach` and `IORing` only where they apply. `OpenOptions` is different: it exists everywhere, because `open` takes it on every platform.
 
 #### `SocketOption`
 
@@ -780,7 +780,9 @@ extension SocketDescriptor {
     /// The corresponding C constant is `SO_DEBUG`.
     public static var debug: SocketOption { get }
 
-    /// Allow local address reuse.
+    /// Allow local address reuse. On Windows, this lets another socket bind
+    /// an address and port already in use, unless its holder set
+    /// `exclusiveAddressUse`.
     ///
     /// The corresponding C constant is `SO_REUSEADDR`.
     public static var reuseAddress: SocketOption { get }
@@ -1454,7 +1456,7 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Types and members that exist only on some platforms
 
-We considered making `OpenOptions` unavailable on Darwin, where it has no members. Keeping it available means `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. (`accept(options:)` is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
+We considered making `OpenOptions` unavailable on Darwin, where it has no members. Keeping it available means `open` ([SYS-0021](0021-socket-operations.md)) has the same signature on every platform, and `pair` on every platform that has it: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. (`accept(options:)` is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
 We also considered declaring `LocalOption` everywhere, empty where its level doesn't exist. It appears in no operation's signature, and `OptionLevel.local` needs `#if` anyway, so an empty type would buy no portable code. It exists only on Darwin and FreeBSD.
 

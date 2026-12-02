@@ -72,7 +72,8 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
     try withUnsafeHandle { fd in
         let accepted: SocketDescriptor
         do {
-            accepted = try SocketDescriptor(rawValue: fd).accept(nonBlocking: setNonBlocking)
+            let listener = SocketDescriptor(rawValue: fd)
+            accepted = try setNonBlocking ? listener.accept(nonBlocking: true) : listener.accept()
         } catch SocketError.wouldBlock {
             return nil
         }
@@ -85,7 +86,7 @@ With `accept(nonBlocking:)`, the same code runs on every platform, cleanup inclu
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every adopter we checked opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)); swifter and FlyingFox each do it their own way.
+On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every adopter we checked opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
 
 > TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
 
@@ -136,7 +137,7 @@ if setsockopt(self.socketfd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayo
 }
 ```
 
-With this proposal, one send on every platform, and no setup:
+With this proposal, one send on every platform:
 
 ```swift
 let socket = SocketDescriptor(rawValue: self.socketfd)
@@ -485,7 +486,7 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 | Linux, Android | yes | no | |
 | FreeBSD | yes | yes | |
 | OpenBSD | yes | no | only per call, or ignoring the signal process-wide |
-| Windows | value 0, no effect | no | no signal |
+| Windows | unavailable | no | no signal |
 
 ### Per-platform behavior
 
@@ -499,7 +500,7 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 | `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: `.wouldBlock` and the handle stays open |
 | `connect` under `SA_RESTART` | never restarted | restarted, unless `SO_SNDTIMEO` is set | never restarted | never restarted | n/a |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
-| Datagram larger than the buffer | truncated; `MSG_TRUNC` reported | same; with `MSG_TRUNC` as an input flag, returns the full length | as Darwin | as Darwin | buffer filled, then `WSAEMSGSIZE` |
+| Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` ([SYS-0022](0022-socket-messages.md)) | same; with `MSG_TRUNC` as an input flag, returns the full length | as Darwin | as Darwin | buffer filled, then `WSAEMSGSIZE` |
 | Unbound `listen` / `getsockname` | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
 | UDP receive after ICMP port unreachable | | | | | `.connectionReset` |
 
@@ -526,7 +527,7 @@ The table lists the codes adopters branch on, per operation. The Unix column is 
 | `connect` | `EINPROGRESS`, `EALREADY`, `EISCONN`, `ECONNREFUSED`, `ETIMEDOUT`, `ENETUNREACH`, `EHOSTUNREACH`, `EADDRINUSE`, `EADDRNOTAVAIL`, `ECONNRESET`, `EINTR`, `EACCES`; Linux `AF_UNIX`: `EAGAIN` | `WSAEWOULDBLOCK`, `WSAEALREADY`, `WSAEISCONN`, `WSAECONNREFUSED`, `WSAETIMEDOUT`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`, `WSAEADDRINUSE`, `WSAEADDRNOTAVAIL`, `WSAEACCES` |
 | `accept` | `EAGAIN`, `ECONNABORTED`, `EINTR`, `EMFILE`, `ENFILE`, `ENOBUFS`, `EINVAL` (not listening), `EPROTO` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (peer gave up before accept), `WSAEINVAL` (`listen` not called), `WSAEMFILE`, `WSAENOBUFS` |
 | `send`, `send(_:to:)` | `EAGAIN`, `EPIPE`, `ECONNRESET`, `EMSGSIZE`, `ENOBUFS`, `ENOTCONN`, `EDESTADDRREQ`, `EINTR`, `EACCES`, `ENETUNREACH`, `EHOSTUNREACH` | `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAECONNABORTED`, `WSAENETRESET`, `WSAESHUTDOWN`, `WSAEMSGSIZE`, `WSAENOBUFS`, `WSAENOTCONN`, `WSAETIMEDOUT`, `WSAEHOSTUNREACH`, `WSAEACCES` |
-| `receive`, `receive(into:sender:)` | `EAGAIN`, `ECONNRESET`, `ENOTCONN`, `ETIMEDOUT`, `EINTR`, `ENOBUFS` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (UDP: an earlier send drew ICMP port unreachable), `WSAECONNABORTED`, `WSAENETRESET`, `WSAEMSGSIZE` (datagram truncated; Unix instead returns the truncated length and sets `MSG_TRUNC`), `WSAESHUTDOWN`, `WSAETIMEDOUT`, `WSAENOTCONN` |
+| `receive`, `receive(into:sender:)` | `EAGAIN`, `ECONNRESET`, `ENOTCONN`, `ETIMEDOUT`, `EINTR`, `ENOBUFS` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (UDP: an earlier send drew ICMP port unreachable), `WSAECONNABORTED`, `WSAENETRESET`, `WSAEMSGSIZE` (datagram truncated; Unix instead returns the truncated length), `WSAESHUTDOWN`, `WSAETIMEDOUT`, `WSAENOTCONN` |
 | `shutdown` | `ENOTCONN`, `EINVAL` | `WSAENOTCONN`, `WSAEINVAL`, `WSAECONNABORTED`, `WSAECONNRESET` |
 | `close` | `EBADF`; `EINTR` (Darwin, FreeBSD, OpenBSD only, while lingering; descriptor released); `EIO` | `WSAENOTSOCK`, `WSAEWOULDBLOCK` (handle still open), `WSAEINTR` |
 | `localAddress()` | `EBADF`, `ENOTSOCK`, `ENOBUFS`, `EINVAL` | `WSAEINVAL` (not bound; Unix returns a wildcard address), `WSAEFAULT` |

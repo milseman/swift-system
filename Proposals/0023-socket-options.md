@@ -468,7 +468,7 @@ extension CInterop {
 
 IPv4 joins take either an interface index or an interface address, as .NET's `MulticastOption` offers a local address or an interface index.
 
-`UserID` and `GroupID` are released System's types from `Stat`. `processID` is the new `CInterop.ProcessID`, and is `nil` when the system reports none: Linux reports 0 for a peer in another pid namespace, and on Darwin the pid comes from a second call that can fail. `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import. IPv6 multicast joins copy bytes internally, because `ipv6_mreq` holds an `in6_addr`, a C union, and so isn't `BitwiseCopyable`.
+`UserID` and `GroupID` are released System's types from `Stat`. `processID` is the new `CInterop.ProcessID`, and is `nil` when the system reports none: Linux reports 0 for a peer in another pid namespace, and on Darwin the pid comes from a second call that can fail. `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
 
 Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways, and positive values round up to the platform's unit and clamp to its maximum.
 
