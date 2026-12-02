@@ -1454,11 +1454,11 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Types and members that exist only on some platforms
 
-`OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. (`accept(options:)` is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
+We considered making `OpenOptions` unavailable on Darwin, where it has no members. Keeping it available means `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. (`accept(options:)` is available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
-`LocalOption` exists only on Darwin and FreeBSD, where its level does. It appears in no operation's signature, and `OptionLevel.local` needs `#if` anyway, so declaring it empty elsewhere would buy no portable code.
+We also considered declaring `LocalOption` everywhere, empty where its level doesn't exist. It appears in no operation's signature, and `OptionLevel.local` needs `#if` anyway, so an empty type would buy no portable code. It exists only on Darwin and FreeBSD.
 
-`MessageFlags.noSignal` is unavailable on Windows. Its value there would be 0, and a zero member of an option set is contained in every value.
+We considered keeping `MessageFlags.noSignal` on Windows, which raises no signal, with the value 0. But a zero member of an option set is contained in every value, so `noSignal` is unavailable on Windows.
 
 ### `routing` on Linux
 
@@ -1470,7 +1470,7 @@ We considered an `invalid` constant (`INVALID_SOCKET` on Windows, `-1` on Unix).
 
 ### One option-name type for all levels
 
-A single option-name type, or a bare `CInt` beside the level, would let a name be used with the wrong level. Option names are unique only within a level, so each name type implies its level.
+We considered a single option-name type for every level, or a bare `CInt` beside the level. Either would let a name be used with the wrong level. Option names are unique only within a level, so this proposal has one name type per level, and each type implies its level.
 
 ### Windows errors as `Errno`
 
@@ -1478,15 +1478,15 @@ We considered having socket calls throw `Errno` on Windows too. That conversion 
 
 ### `open` inheritable by default on Windows
 
-Inheritable is Winsock's own default. But an inherited socket outlives its owner: closing it doesn't close the connection while the child holds a copy, and its port stays bound while the child runs. Go, Rust's standard library, CPython, .NET and libuv all create Windows sockets non-inheritable. Changing the default after shipping would be a silent change with security effects.
+We considered having `open` create inheritable sockets on Windows, which is Winsock's own default. But an inherited socket outlives its owner: closing it doesn't close the connection while the child holds a copy, and its port stays bound while the child runs. Go, Rust's standard library, CPython, .NET and libuv all create Windows sockets non-inheritable, and changing the default after shipping would be a silent change with security effects.
 
 ### A Windows-only `inheritable` option
 
-We considered a Windows-only `inheritable` option for `open`. Its polarity is the opposite of `closeOnExec`, `[.closeOnExec, .inheritable]` would need a meaning, and portable code would need `#if`. A child that should get a socket gets it when it's spawned: through a handle list, which requires making the handle inheritable just before the spawn, or through `WSADuplicateSocket`, which Microsoft documents for sharing sockets between processes.
+We considered a Windows-only `inheritable` option for `open`. Its polarity would be the opposite of `closeOnExec`, so `[.closeOnExec, .inheritable]` would need a meaning, and portable code would need `#if`. A child that should get a socket gets it when it's spawned: through a handle list, which requires making the handle inheritable just before the spawn, or through `WSADuplicateSocket`, which Microsoft documents for sharing sockets between processes.
 
 ### Who starts Winsock
 
-Leaving `WSAStartup` to the caller, as C does, means every adopter has to remember it, and forgetting makes every call fail with `WSANOTINITIALISED`.
+We considered leaving `WSAStartup` to the caller, as C does. Every adopter would then have to remember to call it, and a program that forgot would fail every Winsock call with `WSANOTINITIALISED`. Instead, System starts Winsock itself on first use (see **Windows**).
 
 ## Appendix
 
