@@ -20,7 +20,7 @@ This proposal is the second in the sockets series, after [SYS-0019](0019-socket-
 
 ## Motivation
 
-Working with socket addresses today means working with the C structs directly: `sockaddr_in`, `sockaddr_in6` and `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW`, with UTF-16 strings. Adopters write each of these once per platform.
+Working with socket addresses today means working with the C structs directly: `sockaddr_in`, `sockaddr_in6` and `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW`, with wide-character strings. Adopters write each of these once per platform.
 
 ### Name resolution
 
@@ -581,7 +581,8 @@ extension SocketAddress {
     public var rawValue: CInterop.SockAddrUn
     public init(rawValue: CInterop.SockAddrUn)
 
-    /// `nil` if the path's byte count exceeds `maxPathLength`;
+    /// `nil` if the path's byte count exceeds `maxPathLength`, or on Windows
+    /// if the path can't be encoded as UTF-8;
     /// an empty path gives `.unnamed`.
     public init?(_ path: FilePath)
 
@@ -610,7 +611,7 @@ Notes:
 - **Unnamed:** binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD (Windows doesn't autobind; see **Windows**).
 - **Linux abstract names:** not representable by `Unix`; `SocketAddress` holds them losslessly and `SocketAddress.unix` returns `nil` for them (see **Future directions**).
 - **Equality:** `sun_family` plus the `sun_path` bytes up to the first NUL or the capacity; `sun_len` and bytes after the NUL are ignored (swift-nio's rule; Darwin's `getsockname` returns the bytes the binder passed).
-- **Path encoding:** on Unix, `FilePath`'s bytes are copied unchanged.
+- **Path encoding:** on Unix, `FilePath`'s bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate.
 
 ### Conversions
 
@@ -667,15 +668,28 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
   public var rawValue: UInt32
   public init(rawValue: UInt32)
 
-  /// `nil` when the lookup returns 0, or without a lookup when the name's UTF-8
-  /// count is at least `IF_NAMESIZE` or it contains a NUL.
+  /// Looks up an interface by its name, a C string passed unchanged.
+  /// `nil` when the lookup returns 0, or without a lookup when the name is
+  /// `IF_NAMESIZE` bytes or longer.
   ///
   /// The corresponding C function is `if_nametoindex`.
+  public init?(named name: UnsafePointer<CChar>)
+
+  /// Looks up an interface by its name.
+  /// `nil` when the lookup returns 0, or without a lookup when the name's UTF-8
+  /// count is at least `IF_NAMESIZE` or it contains a NUL.
   public init?(named name: String)
 
-  /// `nil` when the lookup fails.
+  /// Calls `body` with the interface's name as a C string; `nil` when the
+  /// lookup fails.
   ///
   /// The corresponding C function is `if_indextoname`.
+  public func withName<Result, E: Error>(
+    _ body: (UnsafePointer<CChar>) throws(E) -> Result
+  ) throws(E) -> Result?
+
+  /// The interface's name; `nil` when the lookup fails or the name isn't
+  /// valid UTF-8.
   public func name() -> String?
 
   /// The index as decimal; performs no lookup.
@@ -685,6 +699,7 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
 
 - **Why it's here:** IPv6 zone text needs it, and the socket options pitch's multicast accessors ([SYS-0023](0023-socket-options.md)) take it. IPv4 multicast uses interface indices too, so it isn't a method on `IPv6`.
 - **Optional, not throwing:** Windows `if_nametoindex` documents that "it is not possible to determine an error code". On Linux, glibc and musl open a socket for `ioctl(SIOCGIFINDEX)`, so 0 can mean `EMFILE` as well as "no such interface". The doc says so.
+- **Names:** the C-string forms pass bytes unchanged, as `FilePath(platformString:)` does; the `String` forms are conveniences over them. `name()` returns `nil` rather than repairing invalid UTF-8, because a repaired name wouldn't find the same interface again.
 - **Name check:** musl copies the name with an unterminated `strncpy` and the kernel cuts it at 15 bytes, so a long name could match a different interface. glibc already rejects it.
 - **Android:** available at every API level.
 
@@ -933,7 +948,6 @@ Addresses:
 - Every type maps one-to-one onto a Winsock struct. `SocketAddress` stores `SOCKADDR_STORAGE` (128 bytes); the family is a 16-bit `ADDRESS_FAMILY`; there's no `sa_len`.
 - `in_addr` is a union (`S_un.S_addr`), `in6_addr` is `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
 - `sockaddr_un` comes from `afunix.h`. `AF_UNIX` needs Windows 10 version 1803 or later, stream sockets only. Same 108-byte `sun_path`, no `sun_len`.
-- `FilePath` is UTF-16 on Windows, and the path is converted to UTF-8 for `sun_path`, which Windows reads as a UTF-8 path. Windows accepts abstract addresses and does not autobind.
 
 Text forms:
 
@@ -942,7 +956,10 @@ Text forms:
 
 Interfaces:
 
-- `if_nametoindex`/`if_indextoname` live in `Iphlpapi.dll` (Vista and later), take ANSI names, and don't need `WSAStartup`.
+- `if_nametoindex`/`if_indextoname` take names in the active code page, not UTF-8, and don't need `WSAStartup`.
+
+> TODO: open question: how the `String` forms of `NetworkInterface(named:)` and `name()` convert on Windows. Either through the wide-character functions (`ConvertInterfaceNameToLuidW` and `ConvertInterfaceLuidToNameW`, if they accept the same names), or ASCII only, returning `nil` otherwise.
+
 - `name()` uses a 257-byte buffer: `IF_NAMESIZE` is 256, "without the terminating NULL". Unix uses 16.
 - Importing `WinSDK` autolinks `iphlpapi.lib`, as it does `WS2_32.Lib`.
 
@@ -1064,7 +1081,7 @@ Names:
 | `IPv4.Address.init?(_:)`, `IPv6.Address.init?(_:)` | `inet_pton` (System's own parser) |
 | `IPv4.Address.description`, `IPv6.Address.description` | `inet_ntop` (System's own printer) |
 | `NetworkInterface.init?(named:)` | `if_nametoindex` |
-| `NetworkInterface.name()` | `if_indextoname` |
+| `NetworkInterface.withName(_:)`, `name()` | `if_indextoname` |
 | `SocketAddress.resolve(hostname:service:hints:)` | `getaddrinfo`, `freeaddrinfo` (Windows: `GetAddrInfoW`, `FreeAddrInfoW`) |
 | `SocketAddress.ResolutionHints` | `struct addrinfo` hints |
 | `SocketAddress.ResolutionFlags` | `AI_*` |

@@ -1509,7 +1509,7 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ### Types and members that exist only on some platforms
 
-A type that appears in a cross-platform signature exists on every platform. `OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` is unavailable on Linux. (`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
+A type that appears in a cross-platform signature exists on every platform. `OpenOptions` has no members on Darwin, but it's available there so that `open` and `pair` ([SYS-0021](0021-socket-operations.md)) have the same signature everywhere: cross-platform code can pass `[]`, or options built under `#if`, without guarding the call itself. Platform differences live in which members exist, as with `FileDescriptor.PipeOptions`, whose `closeOnFork` doesn't exist on Linux. (`accept(options:)` is different: it's available only where the OS has `accept4`, as released `duplicate(as:options:)` is only where it has `dup3`.)
 
 A type that appears in no signature exists only where it applies. `LocalOption` and `MPTCPOption` are declared only where their level exists: the `local` and `mptcp` levels have no per-level calls, and `OptionLevel.local` and `.mptcp` need `#if` anyway, so an empty type would buy no portable code. Adding a platform later is additive; removing one isn't.
 

@@ -631,7 +631,7 @@ extension SocketAddress {
   @frozen public struct Unix: RawRepresentable, Sendable, Hashable, BitwiseCopyable, CustomStringConvertible {
     public var rawValue: CInterop.SockAddrUn
     public init(rawValue: CInterop.SockAddrUn)
-    public init?(_ path: FilePath)              // nil if the path's byte count exceeds maxPathLength;
+    public init?(_ path: FilePath)              // nil if the path's byte count exceeds maxPathLength, or (Windows) it can't be encoded as UTF-8;
                                                 // an empty path gives .unnamed
     public static var maxPathLength: Int { get }   // sun_path capacity - 1: 103 Darwin/BSD, 107 Linux/Android/Windows
     public static var unnamed: Unix { get }
@@ -659,7 +659,7 @@ extension SocketAddress {
 - **Equality:** `Unix` compares `sun_family` and the `sun_path` bytes up to the first NUL or the capacity, and ignores `sun_len` and any bytes after the NUL. This is NIO's rule (`strncmp` over `sun_path`, `SocketAddresses.swift:643-666`; `strnlen` hash, `:680-697`). It's needed because Darwin's `getsockname` returns the address as the binder passed it, with `sun_len` set to their `socklen_t` (xnu `uipc_syscalls.c:3383`), so bytes after the NUL are whatever they sent.
 - **Path encoding:**
   - On Unix, `FilePath`'s bytes are copied unchanged.
-  - On Windows, `FilePath` is UTF-16, and the path is converted to UTF-8 for `sun_path`. Windows accepts abstract addresses and does not autobind; `sun_path` is a UTF-8 path (Microsoft's AF_UNIX announcement, 2017; not re-tested on current builds).
+  - On Windows, `sun_path` holds UTF-8. `FilePath` there holds `UInt16` code units, which may include unpaired surrogates, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8 (as Rust's standard library fails with "path must be valid UTF-8"). Windows accepts abstract addresses and does not autobind.
 - **Windows:** 10 version 1803 or later, stream sockets only (as `Domain.unix` in §2). Same 108-byte `sun_path`, no `sun_len`.
 
 ### 6.6 Conversions [P2] (Proposed; as in the January draft)
@@ -701,8 +701,11 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
 @frozen public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
   public var rawValue: UInt32                   // the interface index; 0 means "none"
   public init(rawValue: UInt32)
-  public init?(named name: String)              // if_nametoindex; nil when it returns 0
-  public func name() -> String?                 // if_indextoname; nil when it returns NULL
+  public init?(named name: UnsafePointer<CChar>) // if_nametoindex, bytes unchanged; nil when it returns 0
+  public init?(named name: String)              // convenience over the C-string form
+  public func withName<Result, E: Error>(_ body: (UnsafePointer<CChar>) throws(E) -> Result) throws(E) -> Result?
+                                                // if_indextoname; nil when it returns NULL
+  public func name() -> String?                 // convenience; nil when the lookup fails or the name isn't valid UTF-8
   public var description: String { get }        // the index as decimal (no lookup)
 }
 ```
@@ -715,6 +718,8 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
   - Windows `if_nametoindex` documents that "it is not possible to determine an error code" (`nf-netioapi-if_nametoindex.md`).
   - On Linux, glibc and musl open a socket to `ioctl(SIOCGIFINDEX)` (`if_index.c:39-46`; musl `if_nametoindex.c:13-15`), so a 0 can mean `EMFILE` as well as "no such interface".
 - **Name check:** `init?(named:)` returns `nil` without calling `if_nametoindex` when the name's UTF-8 count is `>= IF_NAMESIZE` (16 on Unix) or the name contains a NUL. musl copies it with an unterminated `strncpy` (`if_nametoindex.c:14`), and the kernel cuts it at 15 bytes (`dev_ioctl.c:704`), so a long name can match a *different* interface. glibc already rejects it (`if_index.c:33-37`, `ENODEV`). The `%zone` parsing in 6.7 goes through this initializer, so it gets the same check.
+- **Names (Proposed):** the C-string forms are the core and pass bytes unchanged, following `FilePath(platformString:)`; the `String` forms are conveniences. `name()` is strict (`nil`, not U+FFFD), because a repaired name wouldn't find the same interface again.
+  - **Open (Windows):** the `String` forms can't pass UTF-8 to Windows' `if_nametoindex`, which takes the active code page. Candidates: the wide-character `ConvertInterfaceNameToLuidW`/`ConvertInterfaceLuidToNameW` (unverified that they accept the same names), or ASCII only.
 - **Not a method on IPv6:** IPv4 multicast (`ip_mreqn.imr_ifindex`, `IP_MULTICAST_IF` on Windows) uses interface indices too.
 - **Windows:**
   - `if_nametoindex`/`if_indextoname` live in `Iphlpapi.dll` (windows-sys `IpHelper/mod.rs:294-295`), Vista and later, ANSI names. They don't need `WSAStartup`.
