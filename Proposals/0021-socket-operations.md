@@ -3,7 +3,7 @@
 * Proposal: [SYS-0021](0021-socket-operations.md)
 * Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
-* Status: **Draft** (skeleton; prose to come)
+* Status: **Draft**
 * Implementation: TBD
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)

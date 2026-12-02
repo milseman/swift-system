@@ -3,7 +3,7 @@
 * Proposal: [SYS-0020](0020-socket-addresses-and-resolution.md)
 * Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
-* Status: **Draft** (skeleton; prose to come)
+* Status: **Draft**
 * Implementation: TBD
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md)
@@ -32,7 +32,7 @@ Candidate adopter code:
 - swift-nio `NIOCore/SocketAddresses.swift`:
   - lines 16-44: the Windows import block and private `in_port_t`/`sa_family_t` aliases;
   - lines 344-363: `init(unixDomainSocketPath:)`, becomes `Unix(FilePath(path))`;
-  - lines 375-455: `init(ipAddress:port:)` and `_parseScopedIPv6`, becomes `IPv4(_:port:)`/`IPv6(_:port:)` (zones work on Windows too; NIO throws there, 395-398);
+  - lines 375-455: `init(ipAddress:port:)` and `_parseScopedIPv6`, becomes `IPv4(_:port:)`/`IPv6(_:port:)` (zones work on Windows too; NIO throws there, 395-399);
   - lines 539-613: `makeAddressResolvingHost`, becomes `resolve(hostname:port:)` with one code path and no `gai_strerrorA`;
   - lines 618-717 and 722-746: `==`, `hash` and `isMulticast` with `#if os(Windows)` at every `s_addr` access;
   - lines 756-773: `inet_ntop` descriptions.

@@ -3,7 +3,7 @@
 * Proposal: [SYS-0023](0023-socket-options.md)
 * Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
-* Status: **Draft** (skeleton; prose to come)
+* Status: **Draft**
 * Implementation: TBD
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md)
@@ -31,8 +31,8 @@
 - Multicast TTL and loop are `u_char` (OpenBSD rejects anything but 1 byte), `int` on Linux, `DWORD` on Windows: swift-nio `SocketOptionProvider.swift:237-317`.
 - Linger: `SO_LINGER` counts ticks on Darwin, `u_short` fields on Windows: swift-nio `SocketOptionProvider.swift:201, 209`.
 - Pending error: swift-nio `BaseSocketChannel.swift:1146`, `SocketChannel.swift:944`; BlueSocket `Socket.swift:1838`; swift-corelibs-foundation `CFSocket.c:425, 664, 2458`. Maps to `pendingError()`.
-- Peer credentials, three structs on four platforms: grpc-swift-nio-transport `Channel+UnixDomainSocketCredentials.swift:42-72` (`LOCAL_PEEREPID`, `LOCAL_PEERCRED`, `SO_PEERCRED`).
-- `SO_REUSEADDR` means takeover on Windows: FlyingFox `HTTPServer.swift:162-166` swaps to `SO_EXCLUSIVEADDRUSE` there.
+- Peer credentials, three structs on four platforms: grpc-swift-nio-transport `GRPCNIOTransportHTTP2Posix/Channel+UnixDomainSocketCredentials.swift:42-72` (`LOCAL_PEEREPID`, `LOCAL_PEERCRED`, `SO_PEERCRED`).
+- `SO_REUSEADDR` means takeover on Windows: FlyingFox `HTTPServer.swift:161-163` swaps to `SO_EXCLUSIVEADDRUSE` there (its `.exclusiveLocalAddressReuse` option).
 - `IPV6_V6ONLY`: swift-nio `BaseSocket.swift:203-218` sets 0 on every IPv6 socket; OpenBSD rejects 0.
 - `TCP_NODELAY` and `SO_REUSEADDR` set through a C `int` in nearly every server package (swift-nio `Bootstrap.swift:157, 862`; hummingbird `Server.swift:295`; vapor `HTTPServer.swift:524, 611`): plain `setTCPOption(.noDelay, to: true)`.
 

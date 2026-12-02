@@ -3,10 +3,10 @@
 * Proposal: [SYS-0019](0019-socket-descriptor.md)
 * Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey), [Franz Busch](https://github.com/FranzBusch)
 * Review Manager: TBD
-* Status: **Draft** (skeleton; prose to come)
+* Status: **Draft**
 * Implementation: TBD
 * Review: ([pitch, v1](https://forums.swift.org/t/pitch-socketdescriptor/90148))
-* Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md), [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md) ([apple/swift-system#392](https://github.com/apple/swift-system/pull/392))
+* Depends on: [SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md) ([apple/swift-system#392](https://github.com/apple/swift-system/pull/392))
 
 > Skeleton: API listings and tables are complete; sections marked TODO are outlines, with spec citations ("spec §N") that go away when the prose is written. [sockets-spec.md](sockets-spec.md) is the source of truth for this proposal and SYS-0020 to SYS-0023; see **The sockets series** below.
 
@@ -31,7 +31,7 @@ This is the first of five proposals that add sockets to System:
 
 | # | Proposal | Contents | Depends on |
 |---|---|---|---|
-| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`; `SocketError`; the constant types `Domain`, `ConnectionType`, `ProtocolID`, `MessageFlags`, `ShutdownKind`, `OpenOptions`; option levels and one option-name type per level; the Windows rules. v2 adds Windows and every addition later pitches make to these types | the Win32 proposals ([SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md), [SYS-0011](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0011-win32-filehandle.md)) for Windows |
+| 1 | This proposal (Socket Descriptors) | `SocketDescriptor`; `SocketError`; the constant types `Domain`, `ConnectionType`, `ProtocolID`, `MessageFlags`, `ShutdownKind`, `OpenOptions`; option levels and one option-name type per level; the Windows rules. v2 adds Windows and every addition later pitches make to these types | the Win32 proposals ([SYS-0010](https://github.com/jrflat/swift-system/blob/win32-file-api-proposal-series/Proposals/0010-win32-namespace-and-error.md)) for Windows |
 | 2 | [SYS-0020](0020-socket-addresses-and-resolution.md): Socket Addresses and Name Resolution | `SocketAddress` and its IPv4, IPv6 and Unix views; host-address types; IP text parsing and printing; `getaddrinfo`/`getnameinfo`; interface index and name lookup | [SYS-0019](0019-socket-descriptor.md) |
 | 3 | [SYS-0021](0021-socket-operations.md): Socket Operations | `open`, `close`, `bind`, `listen`, `accept`, `connect`, `send`, `receive`, `shutdown`, local and peer address, `pair`; non-blocking mode; two Windows `ioctlsocket` queries | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md) |
 | 4 | [SYS-0022](0022-socket-messages.md): Socket Messages | `sendMessage`/`receiveMessage`, vectored I/O, ancillary messages, descriptor passing, batches where the OS has them, packet info and ECN | [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md) |

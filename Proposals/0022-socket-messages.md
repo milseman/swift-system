@@ -3,7 +3,7 @@
 * Proposal: [SYS-0022](0022-socket-messages.md)
 * Author: [Michael Ilseman](https://github.com/milseman)
 * Review Manager: TBD
-* Status: **Draft** (skeleton; prose to come)
+* Status: **Draft**
 * Implementation: TBD
 * Review: TBD
 * Depends on: [SYS-0019](0019-socket-descriptor.md), [SYS-0020](0020-socket-addresses-and-resolution.md), [SYS-0021](0021-socket-operations.md), [SYS-0023](0023-socket-options.md)
@@ -31,7 +31,7 @@ Candidate adopter code (verify and pin each link):
 - swift-nio C shims wrapping the `CMSG_*` macros on every platform, because Swift doesn't import function-like macros: `CNIODarwin.h:57-62`, `CNIOLinux.h:124-129`, `CNIOOpenBSD.h:74-79`, `CNIOWindows.h:100-107`.
 - swift-nio `CNIOLinux.h:81-99`: its own `mmsghdr` and `sendmmsg`/`recvmmsg` declarations (the SR-6772 workaround), because glibc hides them behind `__USE_GNU`.
 - swift-nio `CNIOLinux.h:101-104`: its own `in6_pktinfo`, hidden by glibc behind `__USE_GNU`.
-- swift-nio `CNIODarwin/shim.c:92` and `System.swift:549`: a C shim compiled in RFC 3542 mode to get Darwin's `IPV6_PKTINFO` (46) and `IPV6_RECVPKTINFO` (61), which the Darwin module doesn't import.
+- swift-nio `CNIODarwin/shim.c:91-92` and `System.swift:549`: a C shim compiled in RFC 3542 mode (the `__APPLE_USE_RFC_3542` define in swift-nio's `Package.swift:186`) to get Darwin's `IPV6_PKTINFO` (46) and `IPV6_RECVPKTINFO` (61), which the Darwin module doesn't import.
 - swift-nio `BSDSocketAPIWindows.swift:168-173, 310-337, 367-398` (at `b440f7b`): looking up `WSARecvMsg` and `WSASendMsg` through `WSAIoctl` on every call, with a TODO to cache.
 - Descriptor passing (`SCM_RIGHTS`): privilege separation (a privileged process opens a file and passes it to a worker) and zero-downtime restarts (passing listening sockets to a new process), as the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281)'s future directions describe.
 
