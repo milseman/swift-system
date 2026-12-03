@@ -81,7 +81,7 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
 }
 ```
 
-With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape, and becomes `SocketDescriptor.open(_:_:protocol:nonBlocking:)`.
+With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape, and becomes `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)`.
 
 ### SIGPIPE
 
@@ -89,7 +89,7 @@ On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends 
 
 > TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
 
-[BlueSocket's `write(from:bufSize:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L2969-L3039) (excerpt; the TLS delegate path is left out):
+[BlueSocket's `write(from:bufSize:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L2968-L3045) (excerpt; the TLS delegate path is left out):
 
 ```swift
 var sent = 0
@@ -136,7 +136,7 @@ if setsockopt(self.socketfd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayo
 }
 ```
 
-With this proposal, one send on every platform:
+With this proposal, the send itself is the same on every platform:
 
 ```swift
 let socket = SocketDescriptor(rawValue: self.socketfd)
@@ -144,7 +144,7 @@ var sent = 0
 while sent < bufSize {
     let chunk = UnsafeRawBufferPointer(start: buffer.advanced(by: sent), count: Int(bufSize - sent))
     do {
-        sent += try socket.send(chunk, flags: .noSignal)
+        sent += try socket.send(chunk, flags: .noSignal, retryOnInterrupt: false)
     } catch SocketError.wouldBlock where !isBlocking {
         // We have written out as much as we can...
         return sent
@@ -158,13 +158,13 @@ while sent < bufSize {
 return sent
 ```
 
-`.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11. `send` also retries `EINTR` itself.
+`.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11. BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
 
 ### More candidates
 
 > TODO (prose): pick from these if a section needs another example.
 > - FlyingFox sets non-blocking mode with `fcntl(F_SETFL, O_NONBLOCK)` alone ([`Socket.swift:131-133`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket.swift#L131-L133), called from [`AsyncSocket.swift:120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/AsyncSocket.swift#L120)), replacing the other status flags rather than adding to them, and defines its own `O_NONBLOCK` on Windows ([`Socket+WinSock2.swift:41`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L41)) to reach `ioctlsocket(FIONBIO)` ([`:119-120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L119-L120)). `setNonBlocking(_:)` reads the flags first, and maps to `ioctlsocket` on Windows.
-> - swift-corelibs-foundation emulates `socketpair` on Windows over loopback ([`Process.swift:462-468`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Process.swift#L462-L468)); relevant to `pair` being Unix-only.
+> - swift-corelibs-foundation emulates `socketpair` on Windows over loopback ([`Process.swift:408-485`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Process.swift#L408-L485)); relevant to `pair` being Unix-only.
 > - swift-corelibs-foundation defines `ioctlsocket(FIONBIO)` as `ioctl` on POSIX to share one code path ([`CFSocket.c:206`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L206), [`:604-605`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L604-L605)).
 
 ## Proposed solution
@@ -175,7 +175,7 @@ Socket options are in [SYS-0023](0023-socket-options.md).
 
 ## Detailed design
 
-See the **Appendix** for a table of Swift API to C mappings. All API is `@_alwaysEmitIntoClient`. Every operation throws `SocketError` (`Errno` on Unix, `Win32.SocketError` on Windows; see [SYS-0019](0019-socket-descriptor.md)). Operations that can fail with `EINTR` take `retryOnInterrupt: Bool = true`, following `FileDescriptor`; see the `EINTR` table below.
+See the **Appendix** for a table of Swift API to C mappings. All API is `@_alwaysEmitIntoClient`. Every operation throws `SocketError` (`Errno` on Unix, `Win32.SocketError` on Windows; see [SYS-0019](0019-socket-descriptor.md)). Operations that can fail with `EINTR` take `retryOnInterrupt: Bool = true`, following `FileDescriptor`, except `connect` and `close`, which are never retried; see the `EINTR` table below.
 
 ### Creation and lifecycle
 
@@ -496,11 +496,11 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 | Non-blocking `connect` | `.nowInProgress` | `.nowInProgress`; `AF_UNIX` to a full backlog gives `.wouldBlock` | `.nowInProgress` | `.nowInProgress` | `.wouldBlock`; `select` reports failure in exceptfds |
 | Finishing a connect | wait for writability, then read `SO_ERROR` | same | same | same | same, but a failure shows in exceptfds |
 | Broken connection on send | SIGPIPE, or `.brokenPipe` when suppressed | same | same | same | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
-| `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: `.wouldBlock` and the handle stays open |
+| `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: can fail with `.wouldBlock`, and the handle stays open |
 | `connect` under `SA_RESTART` | never restarted | restarted, unless `SO_SNDTIMEO` is set | never restarted | never restarted | n/a |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
-| Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` ([SYS-0022](0022-socket-messages.md)) | same; with `MSG_TRUNC` as an input flag, returns the full length | as Darwin | as Darwin | buffer filled, then `WSAEMSGSIZE` |
-| Unbound `listen` / `getsockname` | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
+| Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` ([SYS-0022](0022-socket-messages.md)) | same; with `MSG_TRUNC` as an input flag, returns the full length | as Linux | as Darwin | buffer filled, then `WSAEMSGSIZE` |
+| Unbound `listen` / `getsockname` (IP sockets) | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
 | UDP receive after ICMP port unreachable | | | | | `.connectionReset` |
 
 A second `connect` on the same socket:
@@ -540,7 +540,7 @@ Can each call fail with `EINTR`?
 | Operation | POSIX | Darwin | Linux | FreeBSD | OpenBSD |
 |---|---|---|---|---|---|
 | `socket`, `socketpair`, `listen`, `shutdown`, `getsockname` | no | no | no | no | no |
-| `bind` | no | no | `AF_UNIX` only | `AF_UNIX` only | not found |
+| `bind` | no | no | `AF_UNIX` only | `AF_UNIX` only | no |
 | `accept`, `accept4` | yes | yes | yes | yes | yes |
 | `connect` | yes (continues asynchronously) | yes, never restarted | yes; restarted under `SA_RESTART` unless `SO_SNDTIMEO` | yes, never restarted | yes, never restarted |
 | `send`, `sendto`, `recv`, `recvfrom` | yes (only before any data) | yes | yes | yes | yes |
@@ -604,7 +604,7 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 
 - **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
 - **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform.
-- **`retryOnInterrupt` only on operations POSIX lists with `EINTR`**: lost; `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, and released System's `stat` and `duplicate` take it though POSIX lists no `EINTR`.
+- **`retryOnInterrupt` only on operations POSIX lists with `EINTR`**: lost; `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, and released System's `stat` takes it though POSIX lists no `EINTR` for `stat()`.
 - **`accept(options:)` as `accept` plus `fcntl`/`ioctlsocket` where `accept4` is missing**: lost; not atomic, and silently mapping one onto the other hides that inheritance differs by platform. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
 - **`accept(options:)` available everywhere, calling plain `accept` where `accept4` is missing**: lost; on Darwin the set's members express only `[]`, but on Windows a mismatch with the listener's inheritance needs `SetHandleInformation` after accepting, which isn't atomic, and released System doesn't emulate `dup3`.
 - **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: shipped System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.

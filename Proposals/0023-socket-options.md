@@ -21,7 +21,7 @@ The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOptio
 
 ## Motivation
 
-Getting and setting options means `setsockopt`/`getsockopt` with a `void *` and a length, so the caller has to know each option's C type and width per platform: `timeval` on Unix but `DWORD` milliseconds on Windows; `int` on most platforms but one byte on OpenBSD for multicast TTL and loop; ticks rather than seconds for `SO_LINGER` on Darwin; and a different credentials struct on each Unix.
+Getting and setting options means `setsockopt`/`getsockopt` with a `void *` and a length, so the caller has to know each option's C type and width per platform: `timeval` on Unix but `DWORD` milliseconds on Windows; `int` on most platforms but one byte on OpenBSD for multicast TTL and loop; ticks rather than seconds for `SO_LINGER` on Darwin; and different credentials options and structs across the Unix platforms.
 
 ### Timeouts
 
@@ -82,7 +82,7 @@ public func setReadTimeout(value: UInt = 0) throws {
 
 ### Peer credentials
 
-grpc-swift-nio-transport reads the peer credentials of a Unix-domain socket with a different option and struct on each platform: `LOCAL_PEEREPID` plus `LOCAL_PEERCRED` (`xucred`) on Darwin, `SO_PEERCRED` (`ucred`) on Linux, and nothing elsewhere, plus checks for "no credentials", which each platform reports differently.
+grpc-swift-nio-transport reads the peer credentials of a Unix-domain socket with a different option and struct on each platform: `LOCAL_PEEREPID` plus `LOCAL_PEERCRED` (`xucred`) on Darwin, `SO_PEERCRED` (`ucred`) wherever it imports Glibc or Musl, and nothing elsewhere, plus checks for "no credentials", which each platform reports differently.
 
 [grpc-swift-nio-transport's `unixDomainSocketPeerCredentials()`](https://github.com/grpc/grpc-swift-nio-transport/blob/ab9fd93b1352f0cb720573ac03acf3ba997df017/Sources/GRPCNIOTransportHTTP2Posix/Channel%2BUnixDomainSocketCredentials.swift#L30-L91):
 
@@ -162,7 +162,7 @@ return UnixDomainSocketCredentials(
 )
 ```
 
-`peerCredentials()` is one call on Darwin, Linux, FreeBSD and OpenBSD. NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
+`peerCredentials()` is one call on Darwin, Linux, Android, FreeBSD and OpenBSD. NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
 
 > TODO (prose): whether `peerCredentials()` returns an optional for "no credentials" is still open; `try?` reads the same either way.
 
@@ -174,7 +174,7 @@ return UnixDomainSocketCredentials(
 > - `SO_LINGER` takes C's `linger` ([`SocketOptionProvider.swift:201`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L201), [`209`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L209)), which counts ticks on Darwin; `setLinger(_:)` takes a `Duration?`.
 > - Reading the pending error: swift-nio [`BaseSocketChannel.swift:1146`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocketChannel.swift#L1146), [`SocketChannel.swift:944`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketChannel.swift#L944); BlueSocket [`Socket.swift:1838`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L1838); swift-corelibs-foundation [`CFSocket.c:425`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L425), [`664`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L664), [`2458`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L2458). Becomes `pendingError()`.
 > - `SO_REUSEADDR` means takeover on Windows: FlyingFox swaps to `SO_EXCLUSIVEADDRUSE` there ([`HTTPServer.swift:161-163`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingFox/Sources/HTTPServer.swift#L161-L163)).
-> - `IPV6_V6ONLY`: swift-nio sets 0 on every IPv6 socket ([`BaseSocket.swift:203-218`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L203-L218)); OpenBSD rejects 0.
+> - `IPV6_V6ONLY`: swift-nio sets 0 on every IPv6 socket ([`BaseSocket.swift:203-223`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L203-L223)); OpenBSD rejects 0.
 > - `TCP_NODELAY` and `SO_REUSEADDR` through a C `int` in nearly every server package (swift-nio [`Bootstrap.swift:157`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L157), [`862`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L862); hummingbird [`Server.swift:295`](https://github.com/hummingbird-project/hummingbird/blob/f8cf4fece7a4cc797f14f82ab86131f427ed9213/Sources/HummingbirdCore/Server/Server.swift#L295)): plain `setTCPOption(.noDelay, to: true)`.
 
 ## Proposed solution
@@ -384,7 +384,7 @@ extension SocketDescriptor {
 
 extension SocketDescriptor {
   /// Joins an IPv4 multicast group on `interface`, or on the system's choice when `nil`.
-  /// The corresponding C constant is `MCAST_JOIN_GROUP` (OpenBSD: `IP_ADD_MEMBERSHIP` with `ip_mreqn`; Windows: `IP_ADD_MEMBERSHIP` with the index as 0.0.0.x).
+  /// The corresponding C constant is `MCAST_JOIN_GROUP` (OpenBSD: `IP_ADD_MEMBERSHIP` with `ip_mreqn`; Windows: `IP_ADD_MEMBERSHIP` with the index as 0.x.x.x, a 24-bit index).
   public func joinMulticastGroup(
     _ group: SocketAddress.IPv4.Address,
     interface: NetworkInterface? = nil
@@ -444,7 +444,7 @@ extension SocketDescriptor {
 
   /// Returns whether outgoing IPv4 multicast loops back to this host. The corresponding C constant is `IP_MULTICAST_LOOP`.
   public func ipv4MulticastLoop() throws(SocketError) -> Bool
-  /// Sets whether outgoing IPv4 multicast loops back to this host. The corresponding C constant is `IP_MULTICAST_LOOP`.
+  /// Sets whether outgoing IPv4 multicast loops back to this host. On Windows, set this on the receiving socket instead: it controls whether that socket receives multicast sent from this host. The corresponding C constant is `IP_MULTICAST_LOOP`.
   public func setIPv4MulticastLoop(_ enabled: Bool) throws(SocketError)
 
   /// Returns whether outgoing IPv6 multicast loops back to this host. The corresponding C constant is `IPV6_MULTICAST_LOOP`.
@@ -467,11 +467,11 @@ extension CInterop {
 
 IPv4 joins take either an interface index or an interface address, as .NET's `MulticastOption` offers a local address or an interface index.
 
-`UserID` and `GroupID` are released System's types from `Stat`. `processID` is the new `CInterop.ProcessID`, and is `nil` when the system reports none: Linux reports 0 for a peer in another pid namespace, and on Darwin the pid comes from a second call that can fail. `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
+`UserID` and `GroupID` are released System's types from `Stat`. `processID` is the new `CInterop.ProcessID`, and is `nil` when the system reports none: Linux reports 0 for a peer whose process the caller's pid namespace can't see, and on Darwin the pid comes from a second call that can fail. `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
 
-Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux) and `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways, and positive values round up to the platform's unit and clamp to its maximum.
+Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux with a 64-bit `time_t`) and `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways, and positive values round up to the platform's unit and clamp to its maximum.
 
-`linger` uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks there. Values clamp to the platform's maximum: about 327 seconds on Darwin (a 16-bit count of hundredths of a second), 32767 seconds on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 seconds on Windows, whose `linger` fields are `u_short`. One footgun gets a doc note: on Windows, `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock`, and the handle stays open ([SYS-0021](0021-socket-operations.md)).
+`linger` uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks there. Values clamp to the platform's maximum: about 327 seconds on Darwin (a 16-bit count of hundredths of a second), 32767 seconds on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 seconds on Windows, whose `linger` fields are `u_short`. One footgun gets a doc note: on Windows, `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` if it can't finish immediately, and the handle stays open ([SYS-0021](0021-socket-operations.md)).
 
 `pendingError()` is a method, because reading `SO_ERROR` clears it; 0 is `nil`.
 
@@ -485,7 +485,7 @@ Multicast joins by interface index or by interface address work on every platfor
 |---|---|---|
 | option get and set | `ENOPROTOOPT`, `EINVAL`, `EDOM` (timeouts), `EISCONN`, `ENOBUFS` | `WSAENOPROTOOPT`, `WSAEINVAL`, `WSAEFAULT` (length too small), `WSAENOTCONN`, `WSAENETRESET` |
 
-`getsockopt` and `setsockopt` never fail with `EINTR` on any platform.
+`getsockopt` and `setsockopt` don't fail with `EINTR` for the options this proposal names.
 
 ### Platform availability
 
@@ -495,7 +495,8 @@ Per-platform availability is in the [Appendix](#platform-availability-1).
 
 Windows ships with the same API as Unix. What differs:
 
-- Timeouts are `DWORD` milliseconds; System converts. After a receive times out, the connection is in an indeterminate state and should be closed.
+- Timeouts are `DWORD` milliseconds; System converts. After a send or receive times out, the connection is in an indeterminate state and should be closed.
+- `IP_MULTICAST_LOOP` takes effect on the receiving socket, not the sending one.
 - `linger` has `u_short` fields, so at most 65535 seconds.
 - `pendingError()` returns a `Win32.SocketError`.
 - `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). `SO_REUSEPORT` doesn't exist.
@@ -561,7 +562,7 @@ Typed accessors:
 - **A `get` prefix on accessors (`getReceiveTimeout()`)**: lost; released System has no `get` prefix.
 - **A typed `keepAliveIdle` accessor**: lost for now; no package we checked uses it directly, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
 - **`PeerCredentials.processID` as `Int32?`**: lost; untyped beside `UserID` and `GroupID`.
-- **A non-optional `processID`**: lost; Linux reports 0 for a peer in another pid namespace.
+- **A non-optional `processID`**: lost; Linux reports 0 for a peer whose process the caller's pid namespace can't see.
 - **Throwing when Darwin's pid call fails**: lost; the user and group are still valid.
 - **Darwin `LOCAL_PEERPID` instead of `LOCAL_PEEREPID`**: lost; grpc-swift's transport reads the effective pid.
 
@@ -599,11 +600,11 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 | `CInterop.ProcessID` | `pid_t` |
 | `pendingError()` | `SO_ERROR` |
 | `peerCredentials()` | `SO_PEERCRED` (Linux, Android, OpenBSD); `LOCAL_PEERCRED` (Darwin, FreeBSD; Darwin adds `LOCAL_PEEREPID` for the process ID) |
-| `joinMulticastGroup(_:interface:)`, `leaveMulticastGroup(_:interface:)` (IPv4) | `MCAST_JOIN_GROUP`/`MCAST_LEAVE_GROUP` (`group_req`); OpenBSD `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (`ip_mreqn`); Windows the same with `ip_mreq`, index as 0.0.0.x |
+| `joinMulticastGroup(_:interface:)`, `leaveMulticastGroup(_:interface:)` (IPv4) | `MCAST_JOIN_GROUP`/`MCAST_LEAVE_GROUP` (`group_req`); OpenBSD `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (`ip_mreqn`); Windows the same with `ip_mreq`, index as 0.x.x.x (24-bit) |
 | `joinMulticastGroup(_:interfaceAddress:)`, `leaveMulticastGroup(_:interfaceAddress:)` | `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (`ip_mreq`) |
 | `joinMulticastGroup`, `leaveMulticastGroup` (IPv6) | `IPV6_JOIN_GROUP`/`IPV6_LEAVE_GROUP` (`ipv6_mreq`) |
 | `ipv4MulticastInterface()`, `setIPv4MulticastInterface(_:)` (address) | `IP_MULTICAST_IF` (`in_addr`) |
-| `setIPv4MulticastInterface(_:)` (index) | `IP_MULTICAST_IF` with `ip_mreqn` (Linux, FreeBSD, OpenBSD); `IP_MULTICAST_IFINDEX` (Darwin); `IP_MULTICAST_IF` with a `DWORD` index (Windows) |
+| `setIPv4MulticastInterface(_:)` (index) | `IP_MULTICAST_IF` with `ip_mreqn` (Linux, FreeBSD, OpenBSD); `IP_MULTICAST_IFINDEX` (Darwin); `IP_MULTICAST_IF` with the index in network byte order, as the address 0.x.x.x (Windows) |
 | `ipv4MulticastTimeToLive`, `ipv4MulticastLoop`; `ipv6MulticastInterface`, `ipv6MulticastHops`, `ipv6MulticastLoop` (and setters) | `IP_MULTICAST_TTL`, `IP_MULTICAST_LOOP`; `IPV6_MULTICAST_IF`, `IPV6_MULTICAST_HOPS`, `IPV6_MULTICAST_LOOP` |
 
 ### Platform availability

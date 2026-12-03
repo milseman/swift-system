@@ -710,7 +710,7 @@ extension SocketDescriptor {
 
 The type exists on every platform. It has no members on Darwin, and only `closeOnExec` on Windows.
 
-On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`, `closeOnExec` stays available on Windows with no further effect, so portable code compiles unchanged, as with `MessageFlags.noSignal`. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
+On Windows, `open` always creates a socket that child processes don't inherit, with or without `closeOnExec`. Winsock's default is the opposite: `socket` and `WSASocketW` create inheritable sockets. System passes `WSA_FLAG_NO_HANDLE_INHERIT` on every `open`. `closeOnExec` stays available on Windows with no further effect, so portable code that passes it compiles unchanged. On other platforms, `[]` still gives an inheritable socket, as `socket` does.
 
 ### `OptionLevel`
 
@@ -1368,7 +1368,7 @@ Each constant and option-name type conforms to `CustomStringConvertible` and `Cu
 Winsock follows BSD sockets closely, and this proposal gives Windows the same API as Unix. The differences that matter to code using it:
 
 - **Handles:** `rawValue` is a `SOCKET`, not a C runtime file descriptor. `fileDescriptor`, `init(_:)` and `init(unchecked:)` are unavailable on Windows, with a message that says why.
-- **Errors:** socket calls throw `Win32.SocketError`, which wraps `WSAGetLastError()`. Its members share `Errno`'s names but mostly not its values, so catch socket errors as `SocketError`, not `Errno`.
+- **Errors:** socket calls throw `Win32.SocketError`, which wraps `WSAGetLastError()`. Its members share `Errno`'s names but not its values, so catch socket errors as `SocketError`, not `Errno`.
 - **Inheritance:** unlike Winsock's default, `open` always creates sockets that child processes don't inherit. `OpenOptions.closeOnExec` exists on Windows with no further effect, so portable code compiles unchanged.
 - **Startup:** System calls `WSAStartup` itself, once per process, on the first call that needs it, and doesn't call `WSACleanup`. If startup fails, that call and every later one throw the same error.
 - **Constants:** a few constants and option names don't exist on Windows, and a few exist only there. The Appendix lists them.
@@ -1565,9 +1565,9 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | |
 | `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
 | `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | OpenBSD: set only lowers it |
-| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | |
-| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | |
-| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows: at most 255 |
+| `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
+| `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
+| `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |
 | `TCPOption.info` | no | yes | yes | yes | yes | no | layout differs per platform |
 | `TCPOption.connectionInfo` | yes | no | no | no | no | no | |
 | `UDPOption.segmentSize`, `.receiveOffload` | no | yes | yes | no | no | no | |
@@ -1575,8 +1575,8 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `IPOption.receivePacketInfo` | yes | yes | yes | no | no | yes | FreeBSD and OpenBSD use `receiveDestinationAddress` and `receiveInterface` |
 | `IPOption.doNotFragment` | yes | no | no | yes | no | yes | Windows: UDP and ICMP only |
 | `IPOption.mtuDiscover`, `IPv6Option.mtuDiscover` | no | yes | yes | no | no | yes | enum values differ between Linux and Windows |
-| `IPOption.receiveDestinationAddress`, `.receiveInterface` | yes | no | no | yes | yes | no | Windows reports the interface through `receivePacketInfo`; its `IP_RECVIF` control message is undocumented |
-| `IPv6Option.doNotFragment` | yes | yes | yes | yes | yes | no | Windows defines `IPV6_DONTFRAG` but doesn't document it as an option |
+| `IPOption.receiveDestinationAddress`, `.receiveInterface` | yes | no | no | yes | yes | no | Windows reports the interface through `receivePacketInfo`; Windows documents the `IP_RECVIF` option but not the type or layout of the control message it returns |
+| `IPv6Option.doNotFragment` | yes | yes | yes | yes | yes | no | Windows defines `IPV6_DONTFRAG` and mentions it under `IPV6_USER_MTU`, but doesn't list it among its IPv6 options |
 | `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
 | `LocalOption.peerCredentials` | yes | no | no | yes | no | no | |
 | `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |

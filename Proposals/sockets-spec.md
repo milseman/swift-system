@@ -12,7 +12,7 @@ Pitch tags map to the proposals as follows:
 
 The single source of truth for all socket API in `System`/`SystemPackage`. Pitches are views of it: each entry carries a pitch tag, and a pitch is the set of entries with that tag. The proposals' Detailed design sections, the implementation and the tests all derive from this file.
 
-- **Status:** complete draft, for review alongside the five proposals. Open questions are listed in each proposal's Open questions section: [SYS-0019](0019-socket-descriptor.md#open-questions), [SYS-0020](0020-socket-addresses-and-resolution.md#open-questions), [SYS-0021](0021-socket-operations.md#open-questions), [SYS-0022](0022-socket-messages.md#open-questions) and [SYS-0023](0023-socket-options.md#open-questions). A few platform facts are unverified; each is marked "unverified" where it appears.
+- **Status:** complete draft, for review alongside the five proposals. Open questions are the `> TODO` lines in each proposal. A few platform facts are unverified; each is marked "unverified" where it appears.
 - **Sources:** listed at the end.
 
 ## Notation
@@ -377,7 +377,7 @@ public typealias SocketError = Errno
 #endif
 ```
 
-**The Windows error type's name (Settled):** nested `Win32.SocketError`, used throughout this spec. Jonathan Flat's Win32 proposal made its own error type top-level (`Win32Error`); pitch 1 records a top-level `Win32SocketError` in Alternatives considered.
+**The Windows error type's name (Settled):** nested `Win32.SocketError`, used throughout this spec. Jonathan Flat's Win32 proposal made its own error type top-level (`Win32Error`); pitch 1 (v2) does not record a top-level `Win32SocketError` in Alternatives considered.
 
 ```swift
 extension Win32 {
@@ -692,7 +692,7 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
 
 - The January draft's `addressString` becomes `address.description`, the same text by a clearer route.
 - **String literals (Settled: deferred):** no `ExpressibleByStringLiteral` in this pitch. Future direction: the January draft's design, `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, which traps on bad text as released `FilePath.Component` and `FilePath.Root` literals do, with one constraint: an IPv6 literal accepts only a numeric zone, so a literal never looks up an interface. Adding the conformance later is compatible. Rationale for not including it now: the addresses rationale notes, section 1.5.
-- **Windows:** the same Swift code runs. No `InetPtonW` (which needs `ws2_32`), no `WSAStartup`. An interface-name zone uses Windows' `if_nametoindex`, which takes the NDIS interface name, not the friendly name. Windows displays numeric zones (`fe80::1%12`), and System both prints and accepts them.
+- **Windows:** the same Swift code runs. No `InetPtonW` (which needs `ws2_32`), no `WSAStartup`. An interface-name zone is looked up with `NetworkInterface(named:)` (6.8), which takes the NDIS interface name (such as `ethernet_32768`), not the friendly name. Windows displays numeric zones (`fe80::1%12`), and System both prints and accepts them.
 
 ### 6.8 `NetworkInterface` [P2] (Proposed; interface index and name only)
 
@@ -701,10 +701,10 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
   public var rawValue: UInt32                   // the interface index; 0 means "none"
   public init(rawValue: UInt32)
   public init?(named name: UnsafePointer<CChar>) // if_nametoindex, bytes unchanged; nil when it returns 0
-  public init?(named name: String)              // convenience over the C-string form
+  public init?(named name: String)              // convenience over the C-string form; Windows: wide string to ConvertInterfaceNameToLuidW
   public func withName<Result, E: Error>(_ body: (UnsafePointer<CChar>) throws(E) -> Result) throws(E) -> Result?
                                                 // if_indextoname; nil when it returns NULL
-  public func name() -> String?                 // convenience; nil when the lookup fails or the name isn't valid UTF-8
+  public func name() -> String?                 // convenience; nil when the lookup fails or the name isn't valid UTF-8 (Windows: wide string from ConvertInterfaceLuidToNameW; nil unless valid UTF-16)
   public var description: String { get }        // the index as decimal (no lookup)
 }
 ```
@@ -716,13 +716,17 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
 - **Optional, not throwing:**
   - Windows `if_nametoindex` documents that "it is not possible to determine an error code" (`nf-netioapi-if_nametoindex.md`).
   - On Linux, glibc and musl open a socket to `ioctl(SIOCGIFINDEX)` (`if_index.c:39-46`; musl `if_nametoindex.c:13-15`), so a 0 can mean `EMFILE` as well as "no such interface".
-- **Name check:** `init?(named:)` returns `nil` without calling `if_nametoindex` when the name's UTF-8 count is `>= IF_NAMESIZE` (16 on Unix) or the name contains a NUL. musl copies it with an unterminated `strncpy` (`if_nametoindex.c:14`), and the kernel cuts it at 15 bytes (`dev_ioctl.c:704`), so a long name can match a *different* interface. glibc already rejects it (`if_index.c:33-37`, `ENODEV`). The `%zone` parsing in 6.7 goes through this initializer, so it gets the same check.
-- **Names (Proposed):** the C-string forms are the core and pass bytes unchanged, following `FilePath(platformString:)`; the `String` forms are conveniences. `name()` is strict (`nil`, not U+FFFD), because a repaired name wouldn't find the same interface again.
-  - **Open (Windows):** the `String` forms can't pass UTF-8 to Windows' `if_nametoindex`, which takes the active code page. Candidates: the wide-character `ConvertInterfaceNameToLuidW`/`ConvertInterfaceLuidToNameW` (unverified that they accept the same names), or ASCII only.
+- **Name check:** `init?(named:)` returns `nil` without calling `if_nametoindex` when the name's UTF-8 count is `>= IF_NAMESIZE` (16 on Unix) or the name contains a NUL. musl copies it with an unterminated `strncpy` (`if_nametoindex.c:14`), and the kernel cuts it at 15 bytes (`dev_ioctl.c:704`), so a long name can match a *different* interface. glibc already rejects it (`if_index.c:33-37`, `ENODEV`). The `%zone` parsing in 6.7 goes through this initializer, so it gets the same check. On Windows the `String` form skips the length check and checks only for a NUL: `ConvertInterfaceNameToLuidW` returns `ERROR_INVALID_NAME` for a name longer than the maximum (`nf-netioapi-convertinterfacenametoluidw`), and that maximum counts wide characters, not UTF-8 bytes.
+- **Names (Proposed):** the C-string forms are the core and pass bytes unchanged, following `FilePath(platformString:)`; the `String` forms are conveniences. `name()` is strict (`nil`, not U+FFFD), because a repaired name wouldn't find the same interface again. Whether to offer a repairing form too is open (per occurrence; see the handoff's wide-string note).
+  - **Windows (Settled 2026-12-02):** the `String` forms can't pass UTF-8 to Windows' `if_nametoindex`, which takes the active code page, so they call the wide-character functions: `ConvertInterfaceNameToLuidW` then `ConvertInterfaceLuidToIndex`, and `ConvertInterfaceIndexToLuid` then `ConvertInterfaceLuidToNameW`. The C-string forms keep `if_nametoindex`/`if_indextoname`. Windows wide strings are not guaranteed to be valid UTF-16 (they can hold unpaired surrogates), so `name()` returns `nil` for one that isn't.
+    - Same names (verified): Microsoft's `if_nametoindex` page says it can be replaced by `ConvertInterfaceNameToLuidA` plus `ConvertInterfaceLuidToIndex` and that the ConvertInterface functions are preferred; the `if_indextoname` page says the same for `ConvertInterfaceIndexToLuid` plus `ConvertInterfaceLuidToNameA`; the W pages describe the same conversion for wide strings. Wine's `iphlpapi_main.c` implements it that way (commit 259f7c7c, `if_nametoindex` via the ConvertInterface functions; 363fc54a, the A forms call the W forms).
+    - Lost: ASCII only. Windows-generated names are ASCII in practice (`ethernet_32768`, `wireless_32768`, `loopback_0`; JDK-8303477, which moved JDK 21 to them), but no Microsoft document says so. The ANSI functions depend on the active code page.
+    - Friendly names ("Ethernet", user-renamed, possibly localized) go through `ConvertInterfaceAliasToLuid`, which System doesn't call. swift-nio's Windows `NIONetworkInterface.name` is the adapter's `FriendlyName` (`Interfaces.swift` at b440f7b), so passing it to `init?(named:)` returns `nil` on Windows. Not in the pitch.
+    - Unverified: whether the ConvertInterface functions need `WSAStartup` (they're IP Helper functions, like `if_nametoindex`, which doesn't).
 - **Not a method on IPv6:** IPv4 multicast (`ip_mreqn.imr_ifindex`, `IP_MULTICAST_IF` on Windows) uses interface indices too.
 - **Windows:**
   - `if_nametoindex`/`if_indextoname` live in `Iphlpapi.dll` (windows-sys `IpHelper/mod.rs:294-295`), Vista and later, ANSI names. They don't need `WSAStartup`.
-  - `name()` uses a 257-byte buffer: `IF_NAMESIZE` is `NDIS_IF_MAX_STRING_SIZE` (256), the maximum length "without the terminating NULL" (`nf-netioapi-if_indextoname.md:83`). Unix uses 16.
+  - `withName(_:)` uses a 257-byte buffer and `name()` a 257-element `WCHAR` one (`ConvertInterfaceLuidToNameW` counts its length in characters): `IF_NAMESIZE` is `NDIS_IF_MAX_STRING_SIZE` (256), the maximum length "without the terminating NULL" (`nf-netioapi-if_indextoname.md:83`). Unix uses 16.
   - Importing `WinSDK` autolinks `iphlpapi.lib` (§5).
 - **Android:** `if_nametoindex`/`if_indextoname` are available at every API level (`net/if.h:48-49`).
 - **Deferred to a later pitch (the addresses rationale notes, section 1.7; Settled):** enumeration (`getifaddrs`, `GetAdaptersAddresses`), interface flags, link-layer addresses, and `gethostname`. Facts for that pitch: Android gates `getifaddrs` at API 24, and `gethostname` has three Windows mappings.
@@ -825,12 +829,12 @@ extension SocketAddress {
 - **Strings:**
   - Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding (glibc's `AI_IDN` is not offered).
   - A `hostname` or `service` that contains a NUL byte throws `.unknownName` before any lookup; passing it on would cut it at the NUL and resolve a different name. `NetworkInterface(named:)` returns `nil` for the same reason (6.8).
-  - Windows calls `GetAddrInfoW`/`GetNameInfoW` with UTF-16, as NIO (`GetaddrinfoResolver.swift:138-150`) and Foundation (`Host.swift:215-270`) do. The ANSI `getaddrinfo` would use the active code page.
+  - Windows calls the wide-character `GetAddrInfoW`/`GetNameInfoW`, as NIO (`GetaddrinfoResolver.swift:138-150`) and swift-corelibs-foundation (`Host.swift:215-270`) do. The ANSI `getaddrinfo` would use the active code page.
 - **Buffers:**
   - `reverseLookup` always requests both the host and the service, into `NI_MAXHOST` = 1025 and `NI_MAXSERV` = 32 byte buffers. Those are the sizes on Darwin, glibc, bionic, FreeBSD and Windows; musl defines 255 and OpenBSD 256 (`musl netdb.h:148`; `openbsd netdb.h:179`), so 1025 is safe everywhere.
-  - bionic's `getnameinfo` takes `size_t` buffer lengths, an "Android ABI error" (`netdb.h:205-206`; Foundation shims it at `Host.swift:27-30`). System hides it.
+  - bionic's `getnameinfo` takes `size_t` buffer lengths, an "Android ABI error" (`netdb.h:205-206`; swift-corelibs-foundation shims it at `Host.swift:27-30`), and so do FreeBSD's and OpenBSD's (`netdb.h:252-253`, `netdb.h:319-320`). System hides it.
 - **Flags of zero mean different things:**
-  - Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`; `libinfo.c:2468`, `netdb.h:230-234`). `AI_DEFAULT`'s `AI_V4MAPPED_CFG` is then rewritten to `AI_V4MAPPED` (`si_getaddrinfo.c:1518-1522`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses on Darwin only.
+  - Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`; `libinfo.c:2468`, `netdb.h:230-234`). `AI_DEFAULT`'s `AI_V4MAPPED_CFG` is then rewritten to `AI_V4MAPPED` (`si_getaddrinfo.c:1518-1522`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses for a name with no IPv6 address (`si_getaddrinfo.c:924`: mapped entries are kept only when `v6_count == 0` or `AI_ALL`), on Darwin only.
   - glibc, musl, the BSDs and Windows treat it as no flags.
   - System passes `flags.rawValue` unchanged and documents the difference: layer 1 keeps each platform's C behavior. On Darwin, a caller who wants no defaults passes `ResolutionFlags(rawValue: 0x1000_0000)`, the value of `AI_UNUSABLE` (Libinfo `netdb.h:234`). `AI_UNUSABLE` is a known constant not included (7.2), so the C name needs `import Darwin`.
 - **Future direction:** skipping the host or the service in `reverseLookup` (saves an `/etc/services` lookup) is additive later.
@@ -1000,7 +1004,7 @@ func peerAddress() throws(SocketError) -> SocketAddress                         
   - `accept` followed by `fcntl` or `ioctlsocket`. Lost: not atomic, which is the point of `accept4`.
 
   Windows facts: an accepted socket inherits the listener's non-blocking mode (documented) and keeps the no-inherit state its listener was created with (behavioral evidence: two independent tests, and .NET, Rust std and APR rely on it), so `accept` on a listener from `open` gives a non-inheritable socket.
-- **`retryOnInterrupt` on `bind` (Settled):** both forms take it. Linux `AF_UNIX` bind can fail with `EINTR` (`mutex_lock_interruptible` in `af_unix.c`), and so can FreeBSD's (`vn_start_write` with `V_PCATCH`, `uipc_usrreq.c:662`). A retry is safe: Linux removes the inode on that error path. Released System already takes `retryOnInterrupt` where POSIX lists no `EINTR` (`stat`, `duplicate`). Alternatives considered: no `retryOnInterrupt`, restating pitch 3's rule as "operations POSIX lists with `EINTR`". Lost: callers would have to loop on `.interrupted` themselves on two platforms.
+- **`retryOnInterrupt` on `bind` (Settled):** both forms take it. Linux `AF_UNIX` bind can fail with `EINTR` (`mutex_lock_interruptible` in `af_unix.c`), and so can FreeBSD's (`vn_start_write` with `V_PCATCH`, `uipc_usrreq.c:662`). A retry is safe: Linux removes the inode on that error path. Released System already takes `retryOnInterrupt` where POSIX lists no `EINTR` (`stat`; POSIX does list `EINTR` for `dup2`). Alternatives considered: no `retryOnInterrupt`, restating pitch 3's rule as "operations POSIX lists with `EINTR`". Lost: callers would have to loop on `.interrupted` themselves on two platforms.
 - **Address outputs (Settled):** `accept(client:)` and `receive(into:sender:)` fill an address the caller passes (`inout SocketAddress`).
   - A server loop reuses one address; `receive` already returns a count and already fills an `inout` buffer; the pointer overloads have the same shape.
   - swift-nio: its `accept` asks for no address and reads the peer's later with `getpeername` (`ServerSocket.swift:107-139`, `BaseSocketChannel.swift:553`); its datagram read loop reuses one `sockaddr_storage` and converts each result to a value (`SocketChannel.swift:806-824`, at `b440f7b`). Here, `accept()` followed by `peerAddress()` already gives NIO's shape, by value.
@@ -1165,10 +1169,10 @@ extension CInterop {
 }
 ```
 
-**Linger (Settled; platform behavior to confirm, see [SYS-0023](0023-socket-options.md#open-questions) Open questions):**
+**Linger (Settled):**
 - `nil` is off (`l_onoff = 0`).
 - `.zero` is an abortive close (`l_onoff = 1, l_linger = 0`): `close` resets the connection and discards unsent data. The doc says so.
-- Positive values round up to whole seconds and clamp to the platform maximum, as the timeouts do: about 327 s on Darwin (the kernel stores a 16-bit count of 1/100 s, and larger values wrap silently), 32767 s on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 s on Windows.
+- Positive values round up to whole seconds and clamp to the platform maximum, as the timeouts do: about 327 s on Darwin (the kernel stores a 16-bit count of 1/100 s, and larger values wrap silently before macOS 27; macOS 27 rejects `SO_LINGER` above 32767 with `EDOM`, an intentional change per Apple DTS, developer.apple.com/forums/thread/849180; the clamp stays below it), 32767 s on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 s on Windows.
 - Negative values are a precondition failure.
 - The getter returns `nil` when lingering is off, `.zero` for an abortive close.
 - The parameter is `duration`, not `timeout`, because it isn't one.
@@ -1181,9 +1185,9 @@ Alternatives considered: throwing on a value too large, as rustix does (lost: cl
 > **Note: the multicast semantics need confirmation.** The signatures are settled, but what each form does on each platform needs review: what a `nil` interface selects, whether a join by index and a join by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter.
 
 - **`interface: NetworkInterface? = nil`.** `nil` means the system chooses (index 0 in C). This removes the magic value from call sites, while §6.8 keeps 0 meaning "none".
-- **IPv4 joins by index** use `MCAST_JOIN_GROUP` (`group_req`) where it exists (Darwin, Linux, Android, FreeBSD); `ip_mreqn` with `IP_ADD_MEMBERSHIP` on OpenBSD (which has no `MCAST_JOIN_GROUP`; Darwin would read `ip_mreqn` as `ip_mreq` and drop the index); and on Windows `ip_mreq` with the index written as 0.0.0.x (Microsoft's IP_MREQ page; its GROUP_REQ page lists no supported client version). See §3.
+- **IPv4 joins by index** use `MCAST_JOIN_GROUP` (`group_req`) where it exists (Darwin, Linux, Android, FreeBSD); `ip_mreqn` with `IP_ADD_MEMBERSHIP` on OpenBSD (which has no `MCAST_JOIN_GROUP`; Darwin would read `ip_mreqn` as `ip_mreq` and drop the index); and on Windows `ip_mreq` with the index written as 0.x.x.x in network byte order, a 24-bit index (Microsoft's IP_MREQ page; its GROUP_REQ page lists no supported client version). See §3.
 - **IPv4 joins by address** (`interfaceAddress:`) use `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` with `ip_mreq`, the one join form every platform accepts. NIO joins this way (`SocketChannel.swift:1266-1285`); switching it to an index would change behavior on an interface with several addresses.
-- **`setIPv4MulticastInterface(_: NetworkInterface)`** sits beside the address form, for symmetry with IPv6. Every platform has an index form: `ip_mreqn` on Linux, FreeBSD and OpenBSD; `IP_MULTICAST_IFINDEX` on Darwin; a `DWORD` index on Windows. The getter stays address-only, because Linux reports only an address.
+- **`setIPv4MulticastInterface(_: NetworkInterface)`** sits beside the address form, for symmetry with IPv6. Every platform has an index form: `ip_mreqn` on Linux, FreeBSD and OpenBSD; `IP_MULTICAST_IFINDEX` on Darwin; a `DWORD` index on Windows, in network byte order as 0.x.x.x (Windows' getter returns the index in host byte order). The getter stays address-only, because Linux reports only an address (open: Darwin, FreeBSD and OpenBSD can report the index, and Windows reports only an index).
 - **IPv6** uses `ipv6_mreq`, which takes an index everywhere.
 - **Ranges (Proposed):** TTL is 0...255, a precondition, since OpenBSD's 1-byte form can't hold more; hops are -1...255, and -1 ("the kernel default") is passed through.
 
@@ -1197,7 +1201,7 @@ Alternatives considered:
 
 **Peer credentials (Proposed):**
 - `processID` is `CInterop.ProcessID?`, a new alias for `pid_t` (System had none), so it is typed like `UserID` and `GroupID`.
-- It is `nil` when the system reports no pid: Linux reports 0 for a peer in another pid namespace, and on Darwin the pid is a second `getsockopt` (`LOCAL_PEEREPID`) that can fail on its own.
+- It is `nil` when the system reports no pid: Linux reports 0 for a peer whose process the caller's pid namespace can't see (`pid_vnr`), and on Darwin the pid is a second `getsockopt` (`LOCAL_PEEREPID`) that can fail on its own.
 - Darwin reports the effective pid (`LOCAL_PEEREPID`), which differs from `LOCAL_PEERPID` for a socket handed over on another process's behalf. The doc names it. grpc-swift's transport reads `LOCAL_PEEREPID`.
 
 Alternatives considered: a raw `Int32?` (lost: untyped beside `UserID` and `GroupID`); a non-optional pid (lost: Linux's 0 isn't a pid); throwing when Darwin's second call fails (lost: the user and group are still valid); `LOCAL_PEERPID` (lost: grpc-swift reads the effective pid).
@@ -1638,11 +1642,12 @@ Adding it later is additive.
 
 Behavior (verified unless marked):
 - **Datagram and raw only, for both calls.** "The **WSARecvMsg** function can only be used with datagrams and raw sockets" (`nc-mswsock-lpfn_wsarecvmsg.md:170`). `WSASendMsg` says the same (`nf-winsock2-wsasendmsg.md:330`).
-- **`WSASendMsg` is exported, but its doc page disagrees with itself.** The requirements list Ws2_32.dll and Ws2_32.lib (`nf-winsock2-wsasendmsg.md:25-26`), mingw declares it (`winsock2.h:1251`), and windows-sys links it from `ws2_32.dll` (`WinSock/mod.rs:151`). The remarks on the same page say the pointer "must be obtained at run time" with `SIO_GET_EXTENSION_FUNCTION_POINTER` and `WSAID_WSASENDMSG` (`:333-337`; GUID `a441e712-754f-43ca-84a7-0dee44cf606d`, mingw `mswsock.h:239`). NIO follows the remarks (`BSDSocketAPIWindows.swift:367-398`, swift-nio `b440f7b`); its comment that Winsock doesn't export `WSASendMsg` is contradicted by ws2_32's import library (mingw `ws2_32.def.in:86`) and windows-sys. System links it directly. If a provider turns out to need the run-time lookup, System switches to `WSAID_WSASENDMSG`, cached beside `WSARecvMsg`; the API doesn't change.
+- **`WSASendMsg` is exported, but its doc page disagrees with itself.** The requirements list Ws2_32.dll and Ws2_32.lib (`nf-winsock2-wsasendmsg.md:25-26`), mingw declares it (`winsock2.h:1251`), and windows-sys links it from `ws2_32.dll` (`WinSock/mod.rs:151`). The remarks on the same page say the pointer "must be obtained at run time" with `SIO_GET_EXTENSION_FUNCTION_POINTER` and `WSAID_WSASENDMSG` (`:333-337`; GUID `a441e712-754f-43ca-84a7-0dee44cf606d`, mingw `mswsock.h:239`). NIO follows the remarks (`BSDSocketAPIWindows.swift:367-398`, swift-nio `b440f7b`); its comment that Winsock doesn't export `WSASendMsg` is contradicted by ws2_32's import library (mingw `ws2_32.def.in:86`) and windows-sys. System links it directly. A call to the export still reaches the socket's own provider: `SIO_BSP_HANDLE` exists so that "the provider intercept the WSASendMsg function" (`winsock-ioctls.md:136`), and the Provider-Specific Extension Mechanism page lists `WSASendMsg` among the extension functions "exported from Ws2_32.dll". If a provider turns out to need the run-time lookup, System looks up `WSAID_WSASENDMSG` per call, like `WSARecvMsg`; the API doesn't change.
 - **`WSARecvMsg`** comes from `WSAIoctl(SIO_GET_EXTENSION_FUNCTION_POINTER, WSAID_WSARECVMSG)` (GUID `f689d7c8-6f1f-436b-8a53-e54fe351c322`; mingw `mswsock.h:212`; windows-sys `WSAID_WSARECVMSG`). The pointer belongs to "the associated service provider" (`winsock-ioctls.md:191`).
-  - System looks it up once per process, on the first `receiveMessage` call, with that call's socket, and caches it in an atomic. This is internal, non-inlinable state in System's binary, an exception to the emission rule.
-  - The assumption, documented: every datagram socket uses the in-box TCP/IP provider.
-  - NIO looks it up on every call and has a TODO to cache (`BSDSocketAPIWindows.swift:168-173, 310-337`).
+  - **Per call (Settled 2026-12-03, Michael; was once per process):** `receiveMessage` looks it up on every call, on the socket it reads, and keeps nothing; a failed lookup throws its `SocketError`. No internal state, so no exception to the emission rule. The pitch has a discussion section, "Looking up `WSARecvMsg`", and flags the wider question (whether a library can keep extension pointers at all) as open; Michael will raise it separately.
+  - Why not cache: the pointer belongs to the socket's provider and is called "directly without passing through the Ws2_32.dll" (Provider-Specific Extension Mechanism). quinn-udp's once-per-process pointer, looked up on an `AF_INET` helper socket, crashed Firefox in a startup loop with the `SC2WSP.dll` layered provider installed (Mozilla bug 2068899; fixed by quinn commit `5c138a84`, "resolve WSARecvMsg per socket", in quinn-udp 0.6.2). Per (family, type, protocol), as .NET does, is unsound for adopted sockets and needs a `getsockopt` per call to learn the key. Per socket needs storage `SocketDescriptor` doesn't have, and a handle-keyed table breaks on handle reuse.
+  - Who does what (verified in source): swift-nio per call (`BSDSocketAPIWindows.swift:168-173, 310-337`); quinn-udp per socket since 0.6.2; .NET per triple (`DynamicWinsockMethods.cs`); Go (`loadWSASendRecvMsg`, `connectExFunc`), msquic (`datapath_winuser.c:404`) and CPython (`overlapped.c:192`) per process on an `AF_INET` helper socket.
+  - Cost of the per-call `WSAIoctl`: unmeasured. Full research: project doc `claude/sockets-wsarecvmsg-cache-research.md`.
 - **Flags in.** `WSARecvMsg` takes its input flags in `WSAMSG.dwFlags`, not as a parameter. The only one is `MSG_PEEK`, which is "valid only for non-overlapped sockets" (`nc-mswsock-lpfn_wsarecvmsg.md:218-230`). System's sockets are overlapped (§8), but a call with `lpOverlapped` and `lpCompletionRoutine` both `NULL` "is treated as a non-overlapped socket" (same page, remarks). So `peek` should work. Unverified on a running system.
 - **Truncation is an error on Windows.** If the datagram or the control data is truncated, the call fails with `WSAEMSGSIZE`, and "it is up to the application to determine what was truncated by checking for MSG_TRUNC and/or MSG_CTRUNC" (`ns-ws2def-wsamsg.md:175-176`).
   - `receiveMessage` turns `WSAEMSGSIZE` into a normal `ReceivedMessage` whose flags include `.dataTruncated` and/or `.controlTruncated`, matching Unix and §2's note. That makes these the only Windows calls where `WSAEMSGSIZE` is not thrown.
@@ -1796,7 +1801,7 @@ Known constants not included: `MSG_DONTWAIT`, `MSG_ERRQUEUE`, `MSG_ZEROCOPY`, `M
 |---|---|---|
 | `sendMessage` | as `send`, plus: `EMSGSIZE` (over `IOV_MAX` iovecs); `EINVAL` (malformed control, wrong payload size, or Linux over 253 descriptors); FreeBSD `EMSGSIZE` (over 254 descriptors on 64-bit, `uipc_usrreq.c:4036-4038`); `EBADF` (a bad descriptor in rights); Linux `ETOOMANYREFS` (too many in-flight descriptors, `af_unix.c:1944`); `ENXIO` (Darwin pktinfo with an unknown interface, `udp_usrreq.c:1519-1530`); Darwin `EINVAL` (control over 1030 bytes on 64-bit, or non-NULL control shorter than a `cmsghdr`, `uipc_syscalls.c:1340-1344, 3288-3307`) and `EMSGSIZE` (zero iovecs, `uipc_syscalls.c:1541-1545`); musl 64-bit `ENOMEM` (`msg_controllen` over `sizeof chbuf`, 1056 bytes, because musl copies control onto the stack to zero the padding, `src/network/sendmsg.c:13-23`); OpenBSD `AF_UNIX` `EINVAL` (a second control message, or one that isn't `SCM_RIGHTS`), `E2BIG` (past one mbuf cluster) and `EMFILE` (past `maxfiles / 10` in flight) (`uipc_usrreq.c:1226-1251`) | `WSAEOPNOTSUPP` (bad flags; a stream socket), `WSAEMSGSIZE`, `WSAEFAULT`, `WSAEINVAL`, `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAENETRESET` |
 | `receiveMessage` | as `receive`; OpenBSD `EMSGSIZE` when passed descriptors don't fit | `WSAEOPNOTSUPP` (`MSG_PEEK` on a non-datagram socket), `WSAEINVAL` (not bound), `WSAECONNRESET`, `WSAENETRESET`, `WSAEWOULDBLOCK`, `WSAETIMEDOUT`; `WSAEMSGSIZE` becomes flags (12.6) |
-| `sendMessages`, `receiveMessages` | as above, per message; an error after the first message ends the call short. Linux `recvmmsg` keeps it (except `EAGAIN`) as the socket's pending error. Elsewhere, and for every `sendmmsg`, it is dropped and recurs only if the next call hits it again (`net/socket.c:2876-2878, 3113-3127`) | n/a |
+| `sendMessages`, `receiveMessages` | as above, per message; an error after the first message ends the call short. Linux (`net/socket.c:2876-2878, 3113-3127`) and OpenBSD (`sys_recvmmsg`, `so->so_error = error`) `recvmmsg` keep it (except `EAGAIN`) as the socket's pending error. FreeBSD's library `recvmmsg` and every `sendmmsg` drop it, and it recurs only if the next call hits it again | n/a |
 
 ---
 
@@ -1814,7 +1819,7 @@ Verified against kernel sources and Microsoft's docs.
 | `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: `.wouldBlock` and the handle stays open, so call `closesocket` again |
 | `connect` under `SA_RESTART` | never restarted | restarted, unless `SO_SNDTIMEO` is set | never restarted | never restarted | n/a |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set (then `EINTR`) | restarted | restarted | n/a |
-| Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` (§12) | same; with `MSG_TRUNC` as an input flag, returns the full length | same as Darwin | same as Darwin | buffer filled, then `WSAEMSGSIZE` |
+| Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` (§12) | same; with `MSG_TRUNC` as an input flag, returns the full length | same as Linux (`uipc_socket.c` `report_real_len`; `recv.2`) | same as Darwin | buffer filled, then `WSAEMSGSIZE` |
 | `SO_ERROR` read | clears the error | clears | clears | clears | clears the socket's error; this per-socket error is separate from `WSAGetLastError`'s per-thread value, and a later successful call doesn't clear it (`nf-winsock-getsockopt.md`, SO_ERROR remark) |
 | Unbound `listen` / `getsockname` | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
 | UDP receive after ICMP port unreachable | | | | | `.connectionReset` |
@@ -1866,7 +1871,7 @@ Not planned for now:
 
 ## 15. Departures from the January draft
 
-Each proposal records these in Alternatives considered.
+The proposals record the ones reviewers need in Alternatives considered.
 
 1. [P3] **`open`:** loses `retryOnInterrupt`, because POSIX `socket()` lists no `EINTR`. Gains `options:`.
 2. [P3] **`accept(options:)`:** new (`accept4`); available wherever the OS has `accept4` (§8).
@@ -2018,7 +2023,7 @@ Can each operation fail with EINTR?
 | Operation | POSIX | Darwin | Linux | FreeBSD | OpenBSD |
 |---|---|---|---|---|---|
 | socket, socketpair, listen, shutdown, get/setsockopt, getsockname | no | no | no | no | no |
-| bind | no | no | `AF_UNIX` only | `AF_UNIX` only (`uipc_usrreq.c:662`, `V_PCATCH`) | not found |
+| bind | no | no | `AF_UNIX` only | `AF_UNIX` only (`uipc_usrreq.c:662`, `V_PCATCH`) | no (OpenBSD `uipc_usrreq.c` has no `PCATCH`; verified 2026-12-03) |
 | accept / accept4 | yes | yes | yes | yes | yes |
 | connect | yes (async continue) | yes, never restarted | yes; restarted under SA_RESTART unless `SO_SNDTIMEO` | yes, never restarted | yes, never restarted |
 | send, sendto, recv, recvfrom | yes (only before any data) | yes | yes | yes | yes |
