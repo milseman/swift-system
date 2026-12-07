@@ -85,7 +85,7 @@ With `accept(nonBlocking:)`, the same code runs on every platform, cleanup inclu
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so every adopter we checked opts out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
+On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so BlueSocket and swift-nio both opt out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
 
 > TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
 
@@ -257,7 +257,7 @@ extension SocketDescriptor {
 
 An interrupted or non-blocking connect finishes when the socket becomes writable; on Windows, a failure shows in the exception set instead. [SYS-0023](0023-socket-options.md)'s `pendingError()` then reports the result.
 
-`accept(options:)` exists wherever the OS has `accept4`, as `duplicate(as:options:)` exists wherever it has `dup3`.
+`accept(options:)` exists only where the OS has `accept4`; it isn't emulated (see **Alternatives considered**).
 
 ### Sending and receiving
 
@@ -417,7 +417,7 @@ extension SocketDescriptor {
 
 Each operation that takes or returns an address has one overload taking a pointer and a length, with no overloads per concrete C struct. The pointer keeps the safe form's label, and the length is named after it; as with `FileDescriptor.read(into:)`, no label says `unsafe`. The local and peer address forms take `into:`, since their safe forms have no argument.
 
-Pointer-address forms exist for the span forms and for the plain and `options:` accepts. The unsafe-buffer `send(_:to:)`/`receive(into:sender:)` and the `nonBlocking:` accepts have none, since no adopter we checked needs them.
+Pointer-address forms exist for the span forms and for the plain and `options:` accepts. The unsafe-buffer `send(_:to:)`/`receive(into:sender:)` and the `nonBlocking:` accepts have none; they can be added later.
 
 ### Non-blocking mode
 
@@ -515,7 +515,7 @@ A second `connect` on the same socket:
 
 ### Errors
 
-The table lists the codes adopters branch on, per operation. The Unix column is POSIX's ERRORS list, filtered to commonly returned codes, plus codes the kernels add; the Windows column comes from each function's documentation. The Swift names follow [SYS-0019](0019-socket-descriptor.md)'s naming rule, but the same name doesn't always mean the same behavior: a non-blocking `connect` and a broken connection differ on Windows (see **Windows**).
+The table lists the codes callers commonly branch on, per operation. The same name doesn't always mean the same behavior: a non-blocking `connect` and a broken connection differ on Windows (see **Windows**).
 
 | Operation | Unix (commonly returned) | Windows (commonly returned) |
 |---|---|---|
@@ -573,8 +573,6 @@ Windows ships with the same API as Unix. What differs:
 | `FIONREAD` | `u_long` out; for datagram sockets, all queued bytes | `readableByteCount()` |
 | `SIOCATMARK` | `BOOL` out | `isAtOutOfBandMark()` |
 
-`FIOASYNC` is defined in the headers, but `ioctlsocket` doesn't support it.
-
 ## Source compatibility
 
 This proposal is additive and source-compatible with existing code. It adds no top-level names: everything is on `SocketDescriptor`.
@@ -619,7 +617,7 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - **`send` adding `MSG_NOSIGNAL` automatically**: lost; `send` passes the caller's flags unchanged, as `FileDescriptor.write` does.
 - **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
 - **A raw `ioctlsocket` wrapper**: lost; it has only three commands, and `FIONBIO` is already `setNonBlocking`.
-- **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: lost for now; no adopter we checked needs them.
+- **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: left out for now; they can be added later.
 - **A default for `nonBlocking:`**: would make `open(.ipv4, .stream)` ambiguous.
 - **Fused `nonBlocking:` forms that leave the new socket open when setting the mode fails**: lost; every caller would write its own cleanup (swift-nio closes it, `BaseSocket.swift:193-200`).
 - **`listen(backlog:)` trapping above `CInt.max`**: lost; every kernel caps the backlog at its own maximum anyway.

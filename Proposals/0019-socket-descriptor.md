@@ -563,7 +563,7 @@ extension SocketDescriptor {
   /// Flags for send and receive operations.
   @frozen
   public struct MessageFlags: OptionSet, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Process out-of-band data.
@@ -675,7 +675,7 @@ extension SocketDescriptor {
   /// applied atomically when the socket is created or accepted.
   @frozen
   public struct OpenOptions: OptionSet, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     #if !SYSTEM_PACKAGE_DARWIN && !os(Windows)

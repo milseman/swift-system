@@ -334,7 +334,7 @@ extension SocketDescriptor {
 
 ### Typed accessors
 
-The typed accessors are get and set pairs, and methods, because properties can't have throwing setters. They're included only where the C value type is a trap and a package uses the option. Their names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: no package we checked uses it directly, and the integer forms send seconds on every platform. `reuseAddress` has no accessor either: it uses the `Bool` form, and its doc comment notes the takeover risk on Windows and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
+The typed accessors are get and set pairs, and methods, because properties can't have throwing setters. They're included only where the C value type is a trap and a package uses the option. Their names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: the integer forms already send seconds on every platform. `reuseAddress` has no accessor either: it uses the `Bool` form, and its doc comment notes the takeover risk on Windows and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
 
 ```swift
 extension SocketDescriptor {
@@ -560,7 +560,7 @@ Typed accessors:
 - **`setLinger(_ timeout:)`**: lost; lingering isn't a timeout.
 - **A typed accessor for `reuseAddress`**: lost; the value is a plain flag, and the trap is semantic, so the docs carry it.
 - **A `get` prefix on accessors (`getReceiveTimeout()`)**: lost; released System has no `get` prefix.
-- **A typed `keepAliveIdle` accessor**: lost for now; no package we checked uses it directly, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
+- **A typed `keepAliveIdle` accessor**: lost for now; the integer forms already send seconds on every platform, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
 - **`PeerCredentials.processID` as `Int32?`**: lost; untyped beside `UserID` and `GroupID`.
 - **A non-optional `processID`**: lost; Linux reports 0 for a peer whose process the caller's pid namespace can't see.
 - **Throwing when Darwin's pid call fails**: lost; the user and group are still valid.
@@ -619,4 +619,4 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 |---|---|---|---|---|---|---|---|
 | `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
 
-Some option-name rules affect these calls. On Linux, `sendLowWaterMark` is get-only and always 1. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value. Where Swift can't import an option's value, System supplies it.
+Each option name's availability and quirks are [SYS-0019](0019-socket-descriptor.md)'s. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value.

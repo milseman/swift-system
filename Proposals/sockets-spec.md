@@ -163,6 +163,8 @@ Each type is nested in `SocketDescriptor`. `.local` and `.unix` share a value, a
 
 ### `MessageFlags` (`OptionSet`)
 
+Every option set in the series (`MessageFlags`, `OpenOptions`, `ResolutionFlags`, `ReverseResolutionFlags`) declares `public let rawValue` (Settled 2026-12-03, Michael). Building a set up still works (`flags.insert(...)`): the standard library's `formUnion` assigns `self = Self(rawValue: ...)`. Only in-place bit edits on `rawValue` are lost. Precedent: released `FilePermissions` (`let`); released `FileDescriptor.OpenOptions` uses `var`.
+
 | Member | C | Availability | Note |
 |---|---|---|---|
 | `outOfBand` | `MSG_OOB` | All | |
@@ -489,6 +491,7 @@ Following `CInterop.Stat` naming (swift-system `CInterop.swift:88`) and the Janu
   @safe public func withUnsafePointer<R, E: Error>(
     _ body: (UnsafePointer<CInterop.SockAddr>, CInterop.SocketLength) throws(E) -> R
   ) throws(E) -> R
+  @safe   // zeroes, then clamps; as String.init(unsafeUninitializedCapacity:initializingUTF8With:) (Settled 2026-12-04, Michael)
   public init<E: Error>(
     unsafeUninitializedCapacity body: (UnsafeMutablePointer<CInterop.SockAddr>, inout CInterop.SocketLength) throws(E) -> Void
   ) throws(E)                                     // output-length rule below
@@ -673,7 +676,7 @@ extension SocketAddress {
 
 The `init`s set the length (`sizeof(sockaddr_in)`, `sizeof(sockaddr_in6)`, or the Unix rule in 6.5) and, on Darwin and the BSDs, `sa_len`.
 
-- **Abstract names** (`length > offsetof(sun_path)` and `sun_path[0] == 0`) are detected on Linux and Android only. Darwin, FreeBSD and OpenBSD return a 16-byte `sun_noname` whose path is all zeros (xnu `uipc_usrreq.c:193`; FreeBSD `:126-127`; OpenBSD `:114`). It must read as unnamed, not abstract.
+- **Abstract names** (`length > offsetof(sun_path)` and `sun_path[0] == 0`) are detected on Linux and Android only. Darwin, FreeBSD and OpenBSD return a 16-byte `sun_noname` whose path is all zeros (xnu `uipc_usrreq.c:193`; FreeBSD `:126-127`; OpenBSD `:114`). It must read as unnamed, not abstract. Windows: Microsoft's AF_UNIX announcement says Windows accepts abstract addresses but doesn't autobind; System doesn't detect them there (untested), so `unix` reads one as unnamed.
 - **`unix` copies `MemoryLayout<sockaddr_un>.size` bytes** from the storage, never `length` bytes. Linux reports 111 for a 108-byte path, one more than `sizeof(sockaddr_un)` = 110 (`af_unix.c:369`).
 
 ### 6.7 Text forms [P2, layer 2] (Proposed)
@@ -832,6 +835,8 @@ extension SocketAddress {
   - Windows calls the wide-character `GetAddrInfoW`/`GetNameInfoW`, as NIO (`GetaddrinfoResolver.swift:138-150`) and swift-corelibs-foundation (`Host.swift:215-270`) do. The ANSI `getaddrinfo` would use the active code page.
 - **Buffers:**
   - `reverseLookup` always requests both the host and the service, into `NI_MAXHOST` = 1025 and `NI_MAXSERV` = 32 byte buffers. Those are the sizes on Darwin, glibc, bionic, FreeBSD and Windows; musl defines 255 and OpenBSD 256 (`musl netdb.h:148`; `openbsd netdb.h:179`), so 1025 is safe everywhere.
+  - **Length (Settled 2026-12-03):** for IP families `reverseLookup` passes `sizeof(sockaddr_in)`/`sizeof(sockaddr_in6)`, not the stored length: OpenBSD's `getnameinfo` fails with `EAI_FAIL` unless `sa_len` is exactly that (`lib/libc/asr/getnameinfo_async.c`, the `sa_len != sizeof` check); FreeBSD clamps.
+  - **Text out (Settled 2026-12-03):** `hostname`, `service`, `canonicalName`, `description`, and `Unix.path` on Windows repair invalid text with U+FFFD (swift-corelibs-foundation's `Host` uses `String(cString:)` and `String(decodingCString:as:)`, which repair). `NetworkInterface.name()` stays strict (6.8).
   - bionic's `getnameinfo` takes `size_t` buffer lengths, an "Android ABI error" (`netdb.h:205-206`; swift-corelibs-foundation shims it at `Host.swift:27-30`), and so do FreeBSD's and OpenBSD's (`netdb.h:252-253`, `netdb.h:319-320`). System hides it.
 - **Flags of zero mean different things:**
   - Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`; `libinfo.c:2468`, `netdb.h:230-234`). `AI_DEFAULT`'s `AI_V4MAPPED_CFG` is then rewritten to `AI_V4MAPPED` (`si_getaddrinfo.c:1518-1522`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses for a name with no IPv6 address (`si_getaddrinfo.c:924`: mapped entries are kept only when `v6_count == 0` or `AI_ALL`), on Darwin only.
@@ -923,7 +928,7 @@ extension Win32.SocketError {   // [P1 v2] the seven lookup codes marked "new" o
 | `nonRecoverableFailure` | `EAI_FAIL` | 4 | -4 | -4 | `WSANO_RECOVERY` 11003 (new) |
 | `addressFamilyNotSupported` | `EAI_FAMILY` | 5 | -6 | -6 | `WSAEAFNOSUPPORT` 10047 (existing name) |
 | `noMemory` | `EAI_MEMORY` | 6 | -10 | -10 | `WSA_NOT_ENOUGH_MEMORY` 8 (new) |
-| `noAddress` | `EAI_NODATA` | 7 (Darwin: `!_POSIX_C_SOURCE \|\| _DARWIN_C_SOURCE`; FreeBSD: `__BSD_VISIBLE`) | -5 (glibc: `__USE_GNU`, so `import Glibc` doesn't see it; hard-coded, §3) | -5 | `WSANO_DATA` 11004 (new) |
+| `noAddress` | `EAI_NODATA` | 7 (Darwin: `!_POSIX_C_SOURCE \|\| _DARWIN_C_SOURCE`; FreeBSD: `__BSD_VISIBLE`) | -5 (glibc: `__USE_GNU`, so `import Glibc` doesn't see it; hard-coded, §3) | -5 | `WSANO_DATA` 11004 (new; the Windows SDK defines `EAI_NODATA` as `EAI_NONAME`, per its `WS2tcpip.h`, where `#define EAI_NODATA WSANO_DATA` is commented out) |
 | `unknownName` | `EAI_NONAME` | 8 | -2 | -2 | `WSAHOST_NOT_FOUND` 11001 (new) |
 | `serviceNotSupported` | `EAI_SERVICE` | 9 | -8 | -8 | `WSATYPE_NOT_FOUND` 10109 (new) |
 | `socketTypeNotSupported` | `EAI_SOCKTYPE` | 10 | -7 | -7 | `WSAESOCKTNOSUPPORT` 10044 (existing name) |

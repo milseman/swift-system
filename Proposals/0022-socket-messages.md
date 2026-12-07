@@ -993,7 +993,7 @@ Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `Me
 
 | Operation | Unix (commonly returned) | Windows (commonly returned) |
 |---|---|---|
-| `sendMessage` | as `send`, plus: `EMSGSIZE` (over `IOV_MAX` iovecs); `EINVAL` (malformed control, wrong payload size, or Linux over 253 descriptors); FreeBSD `EMSGSIZE` (over 254 descriptors on 64-bit, `uipc_usrreq.c:4036-4038`); `EBADF` (a bad descriptor in rights); Linux `ETOOMANYREFS` (too many in-flight descriptors, `af_unix.c:1944`); `ENXIO` (Darwin pktinfo with an unknown interface, `udp_usrreq.c:1519-1530`); Darwin `EINVAL` (control over 1030 bytes on 64-bit, or non-NULL control shorter than a `cmsghdr`, `uipc_syscalls.c:1340-1344, 3288-3307`) and `EMSGSIZE` (zero iovecs, `uipc_syscalls.c:1541-1545`); musl 64-bit `ENOMEM` (`msg_controllen` over `sizeof chbuf`, 1056 bytes, because musl copies control onto the stack to zero the padding, `src/network/sendmsg.c:13-23`); OpenBSD `AF_UNIX` `EINVAL` (a second control message, or one that isn't `SCM_RIGHTS`), `E2BIG` (past one mbuf cluster) and `EMFILE` (past `maxfiles / 10` in flight) (`uipc_usrreq.c:1226-1251`) | `WSAEOPNOTSUPP` (bad flags), `WSAEMSGSIZE`, `WSAEFAULT`, `WSAEINVAL`, `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAENETRESET` |
+| `sendMessage` | as `send`, plus: `EMSGSIZE` (over `IOV_MAX` iovecs); `EINVAL` (malformed control, wrong payload size, or Linux over 253 descriptors); FreeBSD `EMSGSIZE` (over 254 descriptors on 64-bit); `EBADF` (a bad descriptor in rights); Linux `ETOOMANYREFS` (too many in-flight descriptors); `ENXIO` (Darwin pktinfo with an unknown interface); Darwin `EINVAL` (control over 1030 bytes on 64-bit, or non-NULL control shorter than a `cmsghdr`) and `EMSGSIZE` (zero iovecs); musl 64-bit `ENOMEM` (`msg_controllen` over 1056 bytes); OpenBSD `AF_UNIX` `EINVAL` (a second control message, or one that isn't `SCM_RIGHTS`), `E2BIG` (past one mbuf cluster) and `EMFILE` (past `maxfiles / 10` in flight) | `WSAEOPNOTSUPP` (bad flags), `WSAEMSGSIZE`, `WSAEFAULT`, `WSAEINVAL`, `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAENETRESET` |
 | `receiveMessage` | as `receive`; OpenBSD `EMSGSIZE` when passed descriptors don't fit | `WSAEOPNOTSUPP` (`MSG_PEEK` on a non-datagram socket), `WSAEINVAL` (not bound), `WSAECONNRESET`, `WSAENETRESET`, `WSAEWOULDBLOCK`, `WSAETIMEDOUT`; `WSAEMSGSIZE` becomes flags |
 | `sendMessages`, `receiveMessages` | as above, per message; an error after the first message ends the call short. Linux and OpenBSD `recvmmsg` keep it (except `EAGAIN`) as the socket's pending error; FreeBSD's `recvmmsg`, and every `sendmmsg`, drop it, and it recurs only if the next call hits it again | n/a |
 
@@ -1033,7 +1033,6 @@ Facts:
 
 > TODO: verify `peek` works with `WSARecvMsg` on System's overlapped sockets called without an overlapped structure.
 > TODO: verify that `WSARecvMsg` reports the byte count when it fails with `WSAEMSGSIZE`. If it doesn't, System zero-fills the span's free capacity before the call on Windows, so advancing by the full length never exposes uninitialized memory.
-> TODO: verify the absence of ancillary data on Windows `AF_UNIX`.
 
 ### Looking up `WSARecvMsg`
 
@@ -1093,7 +1092,7 @@ Members exist only where the platform supports them (see **Platform availability
 - **`descriptors` on the view with a required `peeked:` argument.** Not now; it can be added later.
 - **One owning buffer per message for pooled send memory.** Lost to `UnsafeMutableAncillaryMessages`: swift-nio keeps up to 1024 control slots alive in one slab.
 - **Writing `CMsgHdr.type` and `.length` by hand in caller memory.** Lost: it gives up the typed appends' per-platform widths (swift-nio's 4-byte TOS is the one FreeBSD rejects).
-- **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import (85 of swift-nio's references).
+- **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import.
 - **An `init()` on the C structs.** Lost: it would be ambiguous beside the C module's own in files that import both.
 - **`isTruncated` as the portable truncation test.** Lost: Linux and FreeBSD never set it; `.controlTruncated` is the portable test.
 - **Emulating batches on Darwin and Windows.** Lost: emulation hides the per-message system call the batch exists to avoid; Darwin's own batch calls are private.

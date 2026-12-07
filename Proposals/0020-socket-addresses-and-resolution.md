@@ -267,7 +267,7 @@ See the **Appendix** for a table of Swift API to C mappings.
 
 All types are `Sendable`. All API is `@_alwaysEmitIntoClient` over `@usableFromInline` internals, except the `description` and `debugDescription` properties, as in [SYS-0019](0019-socket-descriptor.md). New API is `@available(System 199, *)` until a release is assigned. Nothing in this pitch uses spans, so it sets no OS availability floor of its own.
 
-Entries with an unsafe type in their signature are written `@unsafe`. `withUnsafe*` methods that hand out initialized, bounds-correct memory are `@safe`.
+Entries with an unsafe type in their signature are written `@unsafe`. `withUnsafe*` methods and `init(unsafeUninitializedCapacity:)`, which hand out initialized, bounds-correct memory, are `@safe`.
 
 ### `CInterop` typealiases
 
@@ -326,6 +326,7 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
   /// Fills a new address from a C call. The storage is zeroed and `capacity`
   /// is passed as the length; afterward the length is clamped to `0...capacity`.
   /// A failed C call must throw.
+  @safe
   public init<E: Error>(
     unsafeUninitializedCapacity body: (UnsafeMutablePointer<CInterop.SockAddr>, inout CInterop.SocketLength) throws(E) -> Void
   ) throws(E)
@@ -352,6 +353,7 @@ Notes:
 
 - **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. Larger on OpenBSD.
 - **Lengths:** `init(address:length:)` traps on a length outside `0...capacity`; `init(unsafeUninitializedCapacity:)` and `withUnsafeMutablePointer` clamp the length to `0...capacity`.
+- **`@safe` despite the label:** `init(unsafeUninitializedCapacity:)` zeroes the storage before calling `body` and clamps the length afterward, so nothing `body` does can leave the address holding uninitialized memory or a bad length. Writes through the pointer inside `body` still need `unsafe`. The standard library marks `String.init(unsafeUninitializedCapacity:initializingUTF8With:)` `@safe` for the same reason; `Array`'s counterpart stays unsafe because it can't check the count it's given.
 - **Equality and hashing:** `ipv4`, `ipv6` and `unix` families compare through their views' equality, so a kernel-returned address equals a user-built one even when `sin_zero`, `sa_len` or the stored length differ. Other families, and IP or Unix addresses whose view is `nil`, compare length and bytes in `0..<length`, skipping `sa_len`. Empty addresses are equal. `hash(into:)` hashes the same components.
 - **`description`:** IPv6 shows a numeric zone when the scope ID is nonzero (`[fe80::1%4]:80`). Linux abstract names print as `@name`, with non-printable bytes as `\xHH`.
 
@@ -568,7 +570,6 @@ extension CInterop.SockAddrStorage {
 
 - Each member has the same name, type and semantics as the wrapper's member, and the wrapper's member is implemented by it.
 - Not added: members on `in_addr`/`in6_addr` (use `IPv4.Address(rawValue:)`), and a settable `path` on `sockaddr_un` (setting can fail; use `SocketAddress.Unix`).
-- No conflict with swift-nio's internal extensions (`withSockAddr`, `addressDescription`, `convert`) or swift-corelibs-foundation's `fileprivate` ones.
 
 ### `SocketAddress.Unix`
 
@@ -610,7 +611,7 @@ Notes:
 - **Unnamed:** binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD (Windows doesn't autobind; see **Windows**).
 - **Linux abstract names:** not representable by `Unix`; `SocketAddress` holds them losslessly and `SocketAddress.unix` returns `nil` for them (see **Future directions**).
 - **Equality:** `sun_family` plus the `sun_path` bytes up to the first NUL or the capacity; `sun_len` and bytes after the NUL are ignored (swift-nio's rule; Darwin's `getsockname` returns the bytes the binder passed).
-- **Path encoding:** on Unix, `FilePath`'s bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate.
+- **Path encoding:** on Unix, `FilePath`'s bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate. Reading `path` decodes `sun_path` as UTF-8, replacing invalid bytes with U+FFFD.
 
 ### Conversions
 
@@ -842,6 +843,8 @@ Notes:
 - **Results are an owning array.** System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW`) before returning, on success and failure alike. No C memory escapes.
 - **Strings:** Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` containing a NUL throws `.unknownName` before any lookup.
 - **Buffers:** `reverseLookup` always requests both host and service, into 1025- and 32-byte buffers (`NI_MAXHOST`, `NI_MAXSERV`; musl and OpenBSD define smaller maxima). The `size_t` buffer lengths of bionic, FreeBSD and OpenBSD are hidden. `reverseLookup` returns non-optional strings: without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
+- **Text out:** `hostname`, `service` and `canonicalName` are decoded from the C library's bytes as UTF-8 (on Windows, from wide strings), and invalid text is replaced with U+FFFD, as swift-corelibs-foundation's `Host` does today. `NetworkInterface.name()` is the exception, for the reason given there.
+- **Length:** for `.ipv4` and `.ipv6`, `reverseLookup` passes `sizeof(sockaddr_in)` or `sizeof(sockaddr_in6)`, not `length`, because OpenBSD's `getnameinfo` fails with `EAI_FAIL` for any other length.
 - **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses for a name that has no IPv6 address, on Darwin only. glibc, musl, Android, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes Darwin's `AI_UNUSABLE` through `ResolutionFlags(rawValue:)`. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
 - **Blocking:** both calls block, possibly for seconds, and can't be cancelled. They're thread-safe. They take no `retryOnInterrupt`, because they don't fail with `EINTR`. Run them off latency-sensitive threads (swift-nio offloads to a dispatch queue).
 
@@ -934,11 +937,11 @@ Notes:
 - **Separate types:** `AddressResolutionError` is its own type, separate from `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 - **Equality, hashing and coding** use `rawValue` and `systemError`, and are written explicitly: the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
 - **Darwin:** the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL` and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS` (unknown flags are ignored). Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
-- **`description`:** `gai_strerror` on Unix (static strings on Darwin and musl).
+- **`description`:** `gai_strerror` on Unix.
 
 ### Descriptions
 
-`ResolutionFlags` and `ReverseResolutionFlags` print as a list, like [SYS-0019](0019-socket-descriptor.md)'s option sets. `SocketAddress`, `IPv4`, `IPv6`, `Unix`, the host `Address` types and `NetworkInterface` print the text forms above. `AddressResolutionError` prints the system's message: `gai_strerror` on Unix, `FormatMessageW` on Windows.
+`ResolutionFlags` and `ReverseResolutionFlags` print as a list, like [SYS-0019](0019-socket-descriptor.md)'s option sets. `SocketAddress`, `IPv4`, `IPv6`, `Unix`, the host `Address` types and `NetworkInterface` print the text forms above. `AddressResolutionError` prints the system's message: `gai_strerror` on Unix, `FormatMessageW` on Windows, with invalid text replaced with U+FFFD.
 
 ### Platform availability
 
@@ -953,6 +956,7 @@ Addresses:
 - Every type maps one-to-one onto a Winsock struct. `SocketAddress` stores `SOCKADDR_STORAGE` (128 bytes); the family is a 16-bit `ADDRESS_FAMILY`; there's no `sa_len`.
 - `in_addr` holds its address in a union (`S_un.S_addr`), `in6_addr` in `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
 - `sockaddr_un` comes from `afunix.h`. `AF_UNIX` needs Windows 10 version 1803 or later, stream sockets only. Same 108-byte `sun_path`, no `sun_len`.
+- `AF_UNIX` on Windows doesn't autobind. Microsoft says it accepts abstract addresses; System detects abstract names only on Linux and Android, so on Windows `SocketAddress.unix` reads one as unnamed.
 
 Text forms:
 
@@ -964,7 +968,6 @@ Interfaces:
 - The C-string forms call `if_nametoindex`/`if_indextoname`, which take names in the active code page, not UTF-8.
 - The `String` forms call the wide-character functions: `ConvertInterfaceNameToLuidW` then `ConvertInterfaceLuidToIndex`, and `ConvertInterfaceIndexToLuid` then `ConvertInterfaceLuidToNameW`. They accept the same names as the C-string forms.
 - `withName(_:)` uses a 257-byte buffer and `name()` a 257-character wide one: `IF_NAMESIZE` is 256, "without the terminating NULL". Unix uses 16.
-- Importing `WinSDK` autolinks `iphlpapi.lib`, as it does `WS2_32.Lib`.
 
 Resolution:
 
@@ -981,7 +984,7 @@ Errors:
 
 ## Source compatibility
 
-This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). Those members don't collide with swift-nio's internal or swift-corelibs-foundation's `fileprivate` extensions, and Network.framework's `IPv4Address` doesn't clash, because the host types are nested.
+This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it (`NIOCore.SocketAddress`); none of the adopter code cited here does.
 
 ## ABI compatibility
 
@@ -1041,6 +1044,7 @@ Resolution:
 - **A noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`:** lost because of complexity with no measured need, and the C lifetime returns (`ADDRINFOW` also differs on Windows).
 - **Returning `(addresses, canonicalName)`:** lost; `canonicalName` on the first result, where POSIX puts it, stands.
 - **Optional `hostname`/`service` in `ReverseLookupResult`:** non-optional, because `getnameinfo` always fills both.
+- **`nil` or an error for invalid text in `hostname`, `service` or `canonicalName`:** lost; callers repair it today (`String(cString:)`, `String(decodingCString:as:)`), and a failure would make the common case harder for text that is rarely invalid.
 - **`NI_NUMERICSCOPE`:** left out; glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
 - **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** lost; the raw `resolve` keeps each platform's C behavior.
 - **Passing a hostname with an embedded NUL to `getaddrinfo`:** lost; C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
@@ -1057,7 +1061,7 @@ Errors:
 - **Throwing `Errno` for `EAI_SYSTEM`:** lost because typed throws needs one type, and converting would mix error domains.
 - **An enum with an associated `Errno`:** lost because it isn't `RawRepresentable` and can't hold unknown codes without a catch-all case.
 - **C-like member names (`noName`, `noData`, `badFlags`):** lost; two names already match `Errno` on Windows, and `noData` would collide with `Errno.noData`.
-- **A `badHints` member:** not POSIX, and no adopter uses it; `EAI_BADHINTS` is reachable through `rawValue`.
+- **A `badHints` member:** not POSIX; `EAI_BADHINTS` is reachable through `rawValue`.
 
 Names:
 
@@ -1135,7 +1139,7 @@ Resolution error codes:
 | `nonRecoverableFailure` | `EAI_FAIL` | 4 | -4 | -4 | `WSANO_RECOVERY` 11003 |
 | `addressFamilyNotSupported` | `EAI_FAMILY` | 5 | -6 | -6 | `WSAEAFNOSUPPORT` 10047 |
 | `noMemory` | `EAI_MEMORY` | 6 | -10 | -10 | `WSA_NOT_ENOUGH_MEMORY` 8 |
-| `noAddress` | `EAI_NODATA` | 7 (Darwin and FreeBSD: visible only in non-strict POSIX modes) | -5 (glibc: `__USE_GNU`) | -5 | `WSANO_DATA` 11004 |
+| `noAddress` | `EAI_NODATA` | 7 (Darwin and FreeBSD: visible only in non-strict POSIX modes) | -5 (glibc: `__USE_GNU`) | -5 | `WSANO_DATA` 11004 (the Windows SDK defines `EAI_NODATA` as `EAI_NONAME`) |
 | `unknownName` | `EAI_NONAME` | 8 | -2 | -2 | `WSAHOST_NOT_FOUND` 11001 |
 | `serviceNotSupported` | `EAI_SERVICE` | 9 | -8 | -8 | `WSATYPE_NOT_FOUND` 10109 |
 | `socketTypeNotSupported` | `EAI_SOCKTYPE` | 10 | -7 | -7 | `WSAESOCKTNOSUPPORT` 10044 |
