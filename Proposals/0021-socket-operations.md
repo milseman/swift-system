@@ -1,13 +1,11 @@
 # Socket Operations for Swift System
 
 * Proposal: [SYS-0021](0021-socket-operations.md)
-* Author: [Michael Ilseman](https://github.com/milseman)
+* Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey)
 * Review Manager: TBD
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-
-> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
 
@@ -81,7 +79,7 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
 }
 ```
 
-With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape, and becomes `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)`.
+With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape: `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)` replaces its creation and non-blocking steps, and its `IPV6_V6ONLY` setup stays as it is.
 
 ### SIGPIPE
 
@@ -160,16 +158,9 @@ return sent
 
 `send` passes `MSG_NOSIGNAL` itself, so the call needs neither the flag nor `#if`. BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
 
-### More candidates
-
-> TODO (prose): pick from these if a section needs another example.
-> - FlyingFox sets non-blocking mode with `fcntl(F_SETFL, O_NONBLOCK)` alone ([`Socket.swift:131-133`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket.swift#L131-L133), called from [`AsyncSocket.swift:120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/AsyncSocket.swift#L120)), replacing the other status flags rather than adding to them, and defines its own `O_NONBLOCK` on Windows ([`Socket+WinSock2.swift:41`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L41)) to reach `ioctlsocket(FIONBIO)` ([`:119-120`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+WinSock2.swift#L119-L120)). `setNonBlocking(_:)` reads the flags first, and maps to `ioctlsocket` on Windows.
-> - swift-corelibs-foundation emulates `socketpair` on Windows over loopback ([`Process.swift:408-485`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Process.swift#L408-L485)); relevant to `pair` being Unix-only.
-> - swift-corelibs-foundation defines `ioctlsocket(FIONBIO)` as `ioctl` on POSIX to share one code path ([`CFSocket.c:206`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L206), [`:604-605`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L604-L605)).
-
 ## Proposed solution
 
-We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising `SIGPIPE`; we'd especially like feedback on this (see **SIGPIPE**).
+We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries; whether they should be cross-platform too is open (see **Windows `ioctlsocket` queries**). Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising `SIGPIPE`; we'd especially like feedback on this (see **SIGPIPE**).
 
 Socket options are in [SYS-0023](0023-socket-options.md).
 
@@ -547,13 +538,17 @@ extension SocketDescriptor {
 
   /// Returns whether all out-of-band data has been read.
   ///
+  /// Applies only to a stream socket with `SocketOption.outOfBandInline` set.
+  ///
   /// The corresponding C function is `ioctlsocket` with `SIOCATMARK`.
   public func isAtOutOfBandMark() throws(SocketError) -> Bool
 }
 #endif
 ```
 
-There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FIONBIO` is already `setNonBlocking(_:)`, so the other two are typed methods.
+There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FIONBIO` is already `setNonBlocking(_:)`, so the other two are typed methods. With them, Windows code needs no `WinSDK` call for `ioctlsocket`.
+
+**Open question.** Both queries are Windows-only. Unix has the same two, `FIONREAD` through `ioctl` and `SIOCATMARK` through `ioctl` or `sockatmark()`, but on a datagram socket `FIONREAD` answers differently on each platform, and out-of-band data is discouraged for new code. We'd especially like feedback on whether either query should be cross-platform; the options are in **Alternatives considered**.
 
 ### SIGPIPE
 
@@ -585,7 +580,7 @@ Before macOS 11 and iOS 14, Darwin ignores `MSG_NOSIGNAL`; to suppress the signa
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
 | Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` ([SYS-0022](0022-socket-messages.md)) | same; with `MSG_TRUNC` as an input flag, returns the full length | as Linux | as Darwin | buffer filled, then `WSAEMSGSIZE` |
 | Unbound `listen` / `getsockname` (IP sockets) | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
-| UDP receive after ICMP port unreachable | | | | | `.connectionReset` |
+| UDP receive after ICMP port unreachable | connected sockets only: `.connectionRefused` | same | same | same | `.connectionReset`, connected or not |
 
 A second `connect` on the same socket:
 
@@ -610,7 +605,7 @@ The table lists the codes callers commonly branch on, per operation. The same na
 | `connect` | `EINPROGRESS`, `EALREADY`, `EISCONN`, `ECONNREFUSED`, `ETIMEDOUT`, `ENETUNREACH`, `EHOSTUNREACH`, `EADDRINUSE`, `EADDRNOTAVAIL`, `ECONNRESET`, `EINTR`, `EACCES`; Linux `AF_UNIX`: `EAGAIN` | `WSAEWOULDBLOCK`, `WSAEALREADY`, `WSAEISCONN`, `WSAECONNREFUSED`, `WSAETIMEDOUT`, `WSAENETUNREACH`, `WSAEHOSTUNREACH`, `WSAEADDRINUSE`, `WSAEADDRNOTAVAIL`, `WSAEACCES` |
 | `accept` | `EAGAIN`, `ECONNABORTED`, `EINTR`, `EMFILE`, `ENFILE`, `ENOBUFS`, `EINVAL` (not listening), `EPROTO` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (peer gave up before accept), `WSAEINVAL` (`listen` not called), `WSAEMFILE`, `WSAENOBUFS` |
 | `send`, `send(_:to:)` | `EAGAIN`, `EPIPE`, `ECONNRESET`, `EMSGSIZE`, `ENOBUFS`, `ENOTCONN`, `EDESTADDRREQ`, `EINTR`, `EACCES`, `ENETUNREACH`, `EHOSTUNREACH` | `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAECONNABORTED`, `WSAENETRESET`, `WSAESHUTDOWN`, `WSAEMSGSIZE`, `WSAENOBUFS`, `WSAENOTCONN`, `WSAETIMEDOUT`, `WSAEHOSTUNREACH`, `WSAEACCES` |
-| `receive`, `receive(into:sender:)` | `EAGAIN`, `ECONNRESET`, `ENOTCONN`, `ETIMEDOUT`, `EINTR`, `ENOBUFS` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (UDP: an earlier send drew ICMP port unreachable), `WSAECONNABORTED`, `WSAENETRESET`, `WSAEMSGSIZE` (datagram truncated; Unix instead returns the truncated length), `WSAESHUTDOWN`, `WSAETIMEDOUT`, `WSAENOTCONN` |
+| `receive`, `receive(into:sender:)` | `EAGAIN`, `ECONNRESET`, `ECONNREFUSED` (connected UDP: an earlier send drew ICMP port unreachable), `ENOTCONN`, `ETIMEDOUT`, `EINTR`, `ENOBUFS` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (UDP: an earlier send drew ICMP port unreachable), `WSAECONNABORTED`, `WSAENETRESET`, `WSAEMSGSIZE` (datagram truncated; Unix instead returns the truncated length), `WSAESHUTDOWN`, `WSAETIMEDOUT`, `WSAENOTCONN` |
 | `shutdown` | `ENOTCONN`, `EINVAL` | `WSAENOTCONN`, `WSAEINVAL`, `WSAECONNABORTED`, `WSAECONNRESET` |
 | `close` | `EBADF`; `EINTR` (Darwin, FreeBSD, OpenBSD only, while lingering; descriptor released); `EIO` | `WSAENOTSOCK`, `WSAEWOULDBLOCK` (handle still open), `WSAEINTR` |
 | `localAddress()` | `EBADF`, `ENOTSOCK`, `ENOBUFS`, `EINVAL` | `WSAEINVAL` (not bound; Unix returns a wildcard address), `WSAEFAULT` |
@@ -631,10 +626,6 @@ Can each call fail with `EINTR`?
 | `close` | unspecified | while lingering only; descriptor released | never | while lingering only; descriptor released | while lingering only; descriptor released |
 | `fcntl` `F_GETFL`/`F_SETFL` | no | no | no | no | no |
 
-### Platform availability
-
-Per-platform availability is in the [Appendix](#platform-availability-1).
-
 ## Windows
 
 Windows ships with the same API as Unix. What differs:
@@ -646,7 +637,8 @@ Windows ships with the same API as Unix. What differs:
 - `pair` is unavailable. A loopback emulation (as swift-corelibs-foundation does) could come later.
 - Errors are `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)). A non-blocking `connect` throws `.wouldBlock`, not `.nowInProgress`.
 - No `SIGPIPE`: a broken connection gives `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`.
-- A datagram larger than the buffer: Winsock fills the buffer, then `receive` throws `.messageTooLong`; the span doesn't advance. A UDP receive after an ICMP port unreachable throws `.connectionReset`.
+- A datagram larger than the buffer: Winsock fills the buffer, then `receive` throws `.messageTooLong`; the span doesn't advance. A UDP receive after an ICMP port unreachable throws `.connectionReset`, even on a socket that isn't connected; Unix reports it only on a connected socket, as `.connectionRefused`.
+- Winsock's lengths are 32-bit `int`: `send` and `receive` pass at most `Int32.max` bytes of a larger buffer, so a larger send returns a partial count.
 - Non-blocking: `setNonBlocking` uses `ioctlsocket(FIONBIO)`. Windows can't report the mode, so `isNonBlocking()` is unavailable.
 
 `int ioctlsocket(SOCKET s, long cmd, u_long *argp)` commands:
@@ -669,12 +661,12 @@ This proposal is additive and ABI-compatible with existing code; all API is `@_a
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlocking()` and the Windows queries), so cross-platform code guards those uses with `#if`.
+Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlocking()` and the Windows queries; see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`.
 
 ## Future directions
 
 - Readiness polling, and with it a helper that finishes a connect in progress (out of scope).
-- `IORing` socket requests; file control (`fcntl`). Separate efforts.
+- `IORing` socket requests; file control (`fcntl`, and `ioctl` on Unix). Separate efforts.
 - Messages: `sendmsg`/`recvmsg`, ancillary data, batches ([SYS-0022](0022-socket-messages.md)).
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
 - A Windows `pair` emulated over loopback.
@@ -697,6 +689,17 @@ We'd especially like feedback on how `send` handles `SIGPIPE`.
 - **A way to get the signal back from `send`**, such as a parameter: not proposed. We know of no code that wants the signal from a socket send, a write through `fileDescriptor` still raises it, and it can be added later without breaking anything.
 - **Ignoring `SIGPIPE` process-wide**, as Rust and Python do at startup and swift-nio does on Linux, Android and OpenBSD: a library shouldn't change signal handling for the whole process.
 
+### Windows-only `ioctlsocket` queries
+
+We'd also like feedback on whether `readableByteCount()` and `isAtOutOfBandMark()` should exist beyond Windows.
+
+- **`readableByteCount()` on every platform**, through `ioctl(FIONREAD)` on Unix, as .NET's [`Socket.Available`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.available) does. On a stream socket, every platform reports the unread bytes. On a datagram socket the answer differs: Linux reports the next datagram's size; FreeBSD, OpenBSD and Windows report all queued data; Darwin reports all queued bytes, counting each datagram's address too. [GLib](https://gitlab.gnome.org/GNOME/glib/merge_requests/70) reads it for datagram sockets only on Linux for this reason. A cross-platform version would have to document the difference, or apply only to stream sockets.
+- **`isAtOutOfBandMark()` on every platform**, through `ioctl(SIOCATMARK)` or `sockatmark()`. It reports on TCP urgent data, which [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.5) says new applications SHOULD NOT use, and Android's C library leaves out `sockatmark`.
+- **Neither query**: Windows code would keep calling `ioctlsocket` through `WinSDK` for these two.
+- **A raw `ioctlsocket` wrapper**: it has only three commands, and `FIONBIO` is already `setNonBlocking`. On Unix, `ioctl` applies to every kind of descriptor, so a wrapper belongs with file control for `FileDescriptor` (see **Future directions**).
+
+Either query can become cross-platform later without breaking source; removing one after release would.
+
 ### Other alternatives
 
 - **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
@@ -714,7 +717,6 @@ We'd especially like feedback on how `send` handles `SIGPIPE`.
 - **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
 - **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
 - **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
-- **A raw `ioctlsocket` wrapper**: lost; it has only three commands, and `FIONBIO` is already `setNonBlocking`.
 - **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: left out for now; they can be added later.
 - **A default for `nonBlocking:`**: would make `open(.ipv4, .stream)` ambiguous.
 - **Fused `nonBlocking:` forms that leave the new socket open when setting the mode fails**: lost; every caller would write its own cleanup (swift-nio closes it, `BaseSocket.swift:193-200`).
