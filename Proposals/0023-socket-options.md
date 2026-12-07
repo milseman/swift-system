@@ -191,104 +191,185 @@ All API is `@_alwaysEmitIntoClient`, and every call throws `SocketError`. The ca
 extension SocketDescriptor {
   // Level SOL_SOCKET
 
-  /// Sets an integer-valued option to 0 or 1 at the option's C width. The corresponding C function is `setsockopt`.
+  /// Sets an integer-valued option to 0 or 1 at the option's C width.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setSocketOption(_ name: SocketOption, to value: Bool) throws(SocketError)
 
-  /// Sets an integer-valued option at the option's C width; traps if `name` is a known non-integer option or `value` doesn't fit. The corresponding C function is `setsockopt`.
+  /// Sets an integer-valued option at the option's C width; traps if `name` is a known non-integer option or `value`
+  /// doesn't fit.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setSocketOption<T: BinaryInteger>(_ name: SocketOption, to value: T) throws(SocketError)
 
-  /// Reads an integer-valued option; nonzero is `true`. The corresponding C function is `getsockopt`.
+  /// Reads an integer-valued option; nonzero is `true`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func socketOption(_ name: SocketOption, as: Bool.Type) throws(SocketError) -> Bool
 
-  /// Reads an integer-valued option from the length the system reports; traps if the value doesn't fit `T`. The corresponding C function is `getsockopt`.
+  /// Reads an integer-valued option from the length the system reports; traps if the value doesn't fit `T`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func socketOption<T: BinaryInteger>(_ name: SocketOption, as: T.Type) throws(SocketError) -> T
 
-  /// Sets an option to `bytes`, passed unchanged. The corresponding C function is `setsockopt`.
+  /// Sets an option to `bytes`, passed unchanged.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setSocketOption(_ name: SocketOption, bytes: RawSpan) throws(SocketError)
 
-  /// Reads an option's bytes; `buffer` advances by the length the system reports. The corresponding C function is `getsockopt`.
+  /// Reads an option's bytes; `buffer` advances by the length the system reports.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func socketOption(_ name: SocketOption, into buffer: inout OutputRawSpan) throws(SocketError)
 
-  /// Sets an option to the bytes in `bytes`. The corresponding C function is `setsockopt`.
+  /// Sets an option to the bytes in `bytes`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setSocketOption(_ name: SocketOption, bytes: UnsafeRawBufferPointer) throws(SocketError)
 
-  /// Reads an option's bytes into `buffer`; returns the length the system reports. The corresponding C function is `getsockopt`.
+  /// Reads an option's bytes into `buffer`; returns the length the system reports.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func socketOption(_ name: SocketOption, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
 
   // Level IPPROTO_TCP
 
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_TCP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setTCPOption(_ name: TCPOption, to value: Bool) throws(SocketError)
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_TCP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setTCPOption<T: BinaryInteger>(_ name: TCPOption, to value: T) throws(SocketError)
-  /// As `socketOption(_:as:)`, at level `IPPROTO_TCP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func tcpOption(_ name: TCPOption, as: Bool.Type) throws(SocketError) -> Bool
-  /// As `socketOption(_:as:)`, at level `IPPROTO_TCP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func tcpOption<T: BinaryInteger>(_ name: TCPOption, as: T.Type) throws(SocketError) -> T
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_TCP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setTCPOption(_ name: TCPOption, bytes: RawSpan) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_TCP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func tcpOption(_ name: TCPOption, into buffer: inout OutputRawSpan) throws(SocketError)
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_TCP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setTCPOption(_ name: TCPOption, bytes: UnsafeRawBufferPointer) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_TCP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_TCP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func tcpOption(_ name: TCPOption, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
 
   // Level IPPROTO_UDP
 
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_UDP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setUDPOption(_ name: UDPOption, to value: Bool) throws(SocketError)
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_UDP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setUDPOption<T: BinaryInteger>(_ name: UDPOption, to value: T) throws(SocketError)
-  /// As `socketOption(_:as:)`, at level `IPPROTO_UDP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func udpOption(_ name: UDPOption, as: Bool.Type) throws(SocketError) -> Bool
-  /// As `socketOption(_:as:)`, at level `IPPROTO_UDP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func udpOption<T: BinaryInteger>(_ name: UDPOption, as: T.Type) throws(SocketError) -> T
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_UDP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setUDPOption(_ name: UDPOption, bytes: RawSpan) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_UDP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func udpOption(_ name: UDPOption, into buffer: inout OutputRawSpan) throws(SocketError)
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_UDP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setUDPOption(_ name: UDPOption, bytes: UnsafeRawBufferPointer) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_UDP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_UDP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func udpOption(_ name: UDPOption, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
 
   // Level IPPROTO_IP
 
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPOption(_ name: IPOption, to value: Bool) throws(SocketError)
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPOption<T: BinaryInteger>(_ name: IPOption, to value: T) throws(SocketError)
-  /// As `socketOption(_:as:)`, at level `IPPROTO_IP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipOption(_ name: IPOption, as: Bool.Type) throws(SocketError) -> Bool
-  /// As `socketOption(_:as:)`, at level `IPPROTO_IP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipOption<T: BinaryInteger>(_ name: IPOption, as: T.Type) throws(SocketError) -> T
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPOption(_ name: IPOption, bytes: RawSpan) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_IP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipOption(_ name: IPOption, into buffer: inout OutputRawSpan) throws(SocketError)
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IP`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setIPOption(_ name: IPOption, bytes: UnsafeRawBufferPointer) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_IP`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_IP`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func ipOption(_ name: IPOption, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
 
   // Level IPPROTO_IPV6
 
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IPV6`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPv6Option(_ name: IPv6Option, to value: Bool) throws(SocketError)
-  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IPV6`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:to:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPv6Option<T: BinaryInteger>(_ name: IPv6Option, to value: T) throws(SocketError)
-  /// As `socketOption(_:as:)`, at level `IPPROTO_IPV6`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipv6Option(_ name: IPv6Option, as: Bool.Type) throws(SocketError) -> Bool
-  /// As `socketOption(_:as:)`, at level `IPPROTO_IPV6`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:as:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipv6Option<T: BinaryInteger>(_ name: IPv6Option, as: T.Type) throws(SocketError) -> T
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IPV6`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setIPv6Option(_ name: IPv6Option, bytes: RawSpan) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_IPV6`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func ipv6Option(_ name: IPv6Option, into buffer: inout OutputRawSpan) throws(SocketError)
-  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IPV6`. The corresponding C function is `setsockopt`.
+  /// As `setSocketOption(_:bytes:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setIPv6Option(_ name: IPv6Option, bytes: UnsafeRawBufferPointer) throws(SocketError)
-  /// As `socketOption(_:into:)`, at level `IPPROTO_IPV6`. The corresponding C function is `getsockopt`.
+  /// As `socketOption(_:into:)`, at level `IPPROTO_IPV6`.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func ipv6Option(_ name: IPv6Option, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
 }
 ```
@@ -310,20 +391,28 @@ What the system does with a value of the wrong width:
 
 ```swift
 extension SocketDescriptor {
-  /// Sets an option at any level to `bytes`. The corresponding C function is `setsockopt`.
+  /// Sets an option at any level to `bytes`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   public func setOption(level: OptionLevel, name: CInt, bytes: RawSpan) throws(SocketError)
 
-  /// Reads an option at any level; `buffer` advances by the length the system reports. The corresponding C function is `getsockopt`.
+  /// Reads an option at any level; `buffer` advances by the length the system reports.
+  ///
+  /// The corresponding C function is `getsockopt`.
   public func option(level: OptionLevel, name: CInt, into buffer: inout OutputRawSpan) throws(SocketError)
 
-  /// Sets an option at any level to the bytes in `bytes`. The corresponding C function is `setsockopt`.
+  /// Sets an option at any level to the bytes in `bytes`.
+  ///
+  /// The corresponding C function is `setsockopt`.
   @unsafe public func setOption(
     level: OptionLevel,
     name: CInt,
     bytes: UnsafeRawBufferPointer
   ) throws(SocketError)
 
-  /// Reads an option at any level into `buffer`; returns the length the system reports. The corresponding C function is `getsockopt`.
+  /// Reads an option at any level into `buffer`; returns the length the system reports.
+  ///
+  /// The corresponding C function is `getsockopt`.
   @unsafe public func option(
     level: OptionLevel,
     name: CInt,
@@ -338,29 +427,48 @@ The typed accessors are get and set pairs, and methods, because properties can't
 
 ```swift
 extension SocketDescriptor {
-  /// Returns the receive timeout, or `nil` for none. The corresponding C constant is `SO_RCVTIMEO`.
+  /// Returns the receive timeout, or `nil` for none.
+  ///
+  /// The corresponding C constant is `SO_RCVTIMEO`.
   public func receiveTimeout() throws(SocketError) -> Duration?
 
-  /// Sets the receive timeout, or `nil` for none; zero or negative is a precondition failure. The corresponding C constant is `SO_RCVTIMEO`.
+  /// Sets the receive timeout, or `nil` for none; zero or negative is a precondition failure.
+  ///
+  /// The corresponding C constant is `SO_RCVTIMEO`.
   public func setReceiveTimeout(_ timeout: Duration?) throws(SocketError)
 
-  /// Returns the send timeout, or `nil` for none. The corresponding C constant is `SO_SNDTIMEO`.
+  /// Returns the send timeout, or `nil` for none.
+  ///
+  /// The corresponding C constant is `SO_SNDTIMEO`.
   public func sendTimeout() throws(SocketError) -> Duration?
 
-  /// Sets the send timeout, or `nil` for none; zero or negative is a precondition failure. The corresponding C constant is `SO_SNDTIMEO`.
+  /// Sets the send timeout, or `nil` for none; zero or negative is a precondition failure.
+  ///
+  /// The corresponding C constant is `SO_SNDTIMEO`.
   public func setSendTimeout(_ timeout: Duration?) throws(SocketError)
 
-  /// Returns how long `close` lingers: `nil` if lingering is off, `.zero` for an abortive close. The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
+  /// Returns how long `close` lingers: `nil` if lingering is off, `.zero` for an abortive close.
+  ///
+  /// The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
   public func linger() throws(SocketError) -> Duration?
 
-  /// Sets how long `close` lingers: `nil` turns lingering off; `.zero` makes `close` reset the connection and discard unsent data; other values round up to whole seconds and clamp to the platform maximum; negative is a precondition failure. The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
+  /// Sets how long `close` lingers: `nil` turns lingering off; `.zero` makes `close` reset the connection and discard
+  /// unsent data; other values round up to whole seconds and clamp to the platform maximum; negative is a precondition
+  /// failure.
+  ///
+  /// The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
   public func setLinger(_ duration: Duration?) throws(SocketError)
 
-  /// Returns and clears the socket's pending error, or `nil` if there is none. The corresponding C constant is `SO_ERROR`.
+  /// Returns and clears the socket's pending error, or `nil` if there is none.
+  ///
+  /// The corresponding C constant is `SO_ERROR`.
   public func pendingError() throws(SocketError) -> SocketError?
 
   #if !os(Windows)
-  /// Returns the connected peer's credentials. The corresponding C constant is `SO_PEERCRED` (Darwin, FreeBSD: `LOCAL_PEERCRED`; Darwin adds `LOCAL_PEEREPID` for the process ID).
+  /// Returns the connected peer's credentials.
+  ///
+  /// The corresponding C constant is `SO_PEERCRED` (Darwin, FreeBSD: `LOCAL_PEERCRED`; Darwin adds `LOCAL_PEEREPID` for
+  /// the process ID).
   public func peerCredentials() throws(SocketError) -> PeerCredentials
   #endif
 }
@@ -384,72 +492,112 @@ extension SocketDescriptor {
 
 extension SocketDescriptor {
   /// Joins an IPv4 multicast group on `interface`, or on the system's choice when `nil`.
-  /// The corresponding C constant is `MCAST_JOIN_GROUP` (OpenBSD: `IP_ADD_MEMBERSHIP` with `ip_mreqn`; Windows: `IP_ADD_MEMBERSHIP` with the index as 0.x.x.x, a 24-bit index).
+  /// The corresponding C constant is `MCAST_JOIN_GROUP` (OpenBSD: `IP_ADD_MEMBERSHIP` with `ip_mreqn`; Windows:
+  /// `IP_ADD_MEMBERSHIP` with the index as 0.x.x.x, a 24-bit index).
   public func joinMulticastGroup(
     _ group: SocketAddress.IPv4.Address,
     interface: NetworkInterface? = nil
   ) throws(SocketError)
 
-  /// Leaves an IPv4 multicast group. The corresponding C constant is `MCAST_LEAVE_GROUP` (OpenBSD, Windows: `IP_DROP_MEMBERSHIP`).
+  /// Leaves an IPv4 multicast group.
+  ///
+  /// The corresponding C constant is `MCAST_LEAVE_GROUP` (OpenBSD, Windows: `IP_DROP_MEMBERSHIP`).
   public func leaveMulticastGroup(
     _ group: SocketAddress.IPv4.Address,
     interface: NetworkInterface? = nil
   ) throws(SocketError)
 
-  /// Joins an IPv4 multicast group on the interface with `interfaceAddress`. The corresponding C constant is `IP_ADD_MEMBERSHIP` (`ip_mreq`).
+  /// Joins an IPv4 multicast group on the interface with `interfaceAddress`.
+  ///
+  /// The corresponding C constant is `IP_ADD_MEMBERSHIP` (`ip_mreq`).
   public func joinMulticastGroup(
     _ group: SocketAddress.IPv4.Address,
     interfaceAddress: SocketAddress.IPv4.Address
   ) throws(SocketError)
 
-  /// Leaves an IPv4 multicast group joined by interface address. The corresponding C constant is `IP_DROP_MEMBERSHIP` (`ip_mreq`).
+  /// Leaves an IPv4 multicast group joined by interface address.
+  ///
+  /// The corresponding C constant is `IP_DROP_MEMBERSHIP` (`ip_mreq`).
   public func leaveMulticastGroup(
     _ group: SocketAddress.IPv4.Address,
     interfaceAddress: SocketAddress.IPv4.Address
   ) throws(SocketError)
 
-  /// Joins an IPv6 multicast group on `interface`, or on the system's choice when `nil`. The corresponding C constant is `IPV6_JOIN_GROUP`.
+  /// Joins an IPv6 multicast group on `interface`, or on the system's choice when `nil`.
+  ///
+  /// The corresponding C constant is `IPV6_JOIN_GROUP`.
   public func joinMulticastGroup(
     _ group: SocketAddress.IPv6.Address,
     interface: NetworkInterface? = nil
   ) throws(SocketError)
 
-  /// Leaves an IPv6 multicast group. The corresponding C constant is `IPV6_LEAVE_GROUP`.
+  /// Leaves an IPv6 multicast group.
+  ///
+  /// The corresponding C constant is `IPV6_LEAVE_GROUP`.
   public func leaveMulticastGroup(
     _ group: SocketAddress.IPv6.Address,
     interface: NetworkInterface? = nil
   ) throws(SocketError)
 
-  /// Returns the interface for outgoing IPv4 multicast, by address. The corresponding C constant is `IP_MULTICAST_IF`.
+  /// Returns the interface for outgoing IPv4 multicast, by address.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_IF`.
   public func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address
-  /// Sets the interface for outgoing IPv4 multicast, by address. The corresponding C constant is `IP_MULTICAST_IF`.
+  /// Sets the interface for outgoing IPv4 multicast, by address.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_IF`.
   public func setIPv4MulticastInterface(_ address: SocketAddress.IPv4.Address) throws(SocketError)
-  /// Sets the interface for outgoing IPv4 multicast, by index. The corresponding C constant is `IP_MULTICAST_IF` (Darwin: `IP_MULTICAST_IFINDEX`).
+  /// Sets the interface for outgoing IPv4 multicast, by index.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_IF` (Darwin: `IP_MULTICAST_IFINDEX`).
   public func setIPv4MulticastInterface(_ interface: NetworkInterface) throws(SocketError)
 
-  /// Returns the interface for outgoing IPv6 multicast. The corresponding C constant is `IPV6_MULTICAST_IF`.
+  /// Returns the interface for outgoing IPv6 multicast.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_IF`.
   public func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface
-  /// Sets the interface for outgoing IPv6 multicast. The corresponding C constant is `IPV6_MULTICAST_IF`.
+  /// Sets the interface for outgoing IPv6 multicast.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_IF`.
   public func setIPv6MulticastInterface(_ interface: NetworkInterface) throws(SocketError)
 
-  /// Returns the time to live of outgoing IPv4 multicast. The corresponding C constant is `IP_MULTICAST_TTL`.
+  /// Returns the time to live of outgoing IPv4 multicast.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_TTL`.
   public func ipv4MulticastTimeToLive() throws(SocketError) -> Int
-  /// Sets the time to live of outgoing IPv4 multicast; precondition: 0...255. The corresponding C constant is `IP_MULTICAST_TTL`.
+  /// Sets the time to live of outgoing IPv4 multicast; precondition: 0...255.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_TTL`.
   public func setIPv4MulticastTimeToLive(_ ttl: Int) throws(SocketError)
 
-  /// Returns the hop limit of outgoing IPv6 multicast. The corresponding C constant is `IPV6_MULTICAST_HOPS`.
+  /// Returns the hop limit of outgoing IPv6 multicast.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_HOPS`.
   public func ipv6MulticastHops() throws(SocketError) -> Int
-  /// Sets the hop limit of outgoing IPv6 multicast; precondition: -1...255, where -1 means the kernel default. The corresponding C constant is `IPV6_MULTICAST_HOPS`.
+  /// Sets the hop limit of outgoing IPv6 multicast; precondition: -1...255, where -1 means the kernel default.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_HOPS`.
   public func setIPv6MulticastHops(_ hops: Int) throws(SocketError)
 
-  /// Returns whether outgoing IPv4 multicast loops back to this host. The corresponding C constant is `IP_MULTICAST_LOOP`.
+  /// Returns whether outgoing IPv4 multicast loops back to this host.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_LOOP`.
   public func ipv4MulticastLoop() throws(SocketError) -> Bool
-  /// Sets whether outgoing IPv4 multicast loops back to this host. On Windows, set this on the receiving socket instead: it controls whether that socket receives multicast sent from this host. The corresponding C constant is `IP_MULTICAST_LOOP`.
+  /// Sets whether outgoing IPv4 multicast loops back to this host.
+  ///
+  /// On Windows, set this on the receiving socket instead: it controls whether that socket receives multicast sent from
+  /// this host.
+  ///
+  /// The corresponding C constant is `IP_MULTICAST_LOOP`.
   public func setIPv4MulticastLoop(_ enabled: Bool) throws(SocketError)
 
-  /// Returns whether outgoing IPv6 multicast loops back to this host. The corresponding C constant is `IPV6_MULTICAST_LOOP`.
+  /// Returns whether outgoing IPv6 multicast loops back to this host.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_LOOP`.
   public func ipv6MulticastLoop() throws(SocketError) -> Bool
-  /// Sets whether outgoing IPv6 multicast loops back to this host. The corresponding C constant is `IPV6_MULTICAST_LOOP`.
+  /// Sets whether outgoing IPv6 multicast loops back to this host.
+  ///
+  /// The corresponding C constant is `IPV6_MULTICAST_LOOP`.
   public func setIPv6MulticastLoop(_ enabled: Bool) throws(SocketError)
 }
 

@@ -359,7 +359,9 @@ Notes:
 
 ```swift
 extension SocketAddress {
-  /// An IPv4 socket address. Stores exactly a `sockaddr_in`.
+  /// An IPv4 socket address.
+  ///
+  /// Stores exactly a `sockaddr_in`.
   @frozen
   public struct IPv4: RawRepresentable, Sendable, Hashable, BitwiseCopyable, CustomStringConvertible {
     // BitwiseCopyable on Unix only (#if !os(Windows))
@@ -376,10 +378,14 @@ extension SocketAddress {
     /// The port, in host byte order (stored in network order in `sin_port`).
     public var port: UInt16 { get set }
 
-    /// `0.0.0.0` with the given port. The corresponding C constant is `INADDR_ANY`.
+    /// `0.0.0.0` with the given port.
+    ///
+    /// The corresponding C constant is `INADDR_ANY`.
     public static func any(port: UInt16) -> IPv4
 
-    /// `127.0.0.1` with the given port. The corresponding C constant is `INADDR_LOOPBACK`.
+    /// `127.0.0.1` with the given port.
+    ///
+    /// The corresponding C constant is `INADDR_LOOPBACK`.
     public static func loopback(port: UInt16) -> IPv4
 
     /// Parses an `IPv4.Address` string (see **Text forms**).
@@ -388,7 +394,9 @@ extension SocketAddress {
     /// `192.0.2.1:80`.
     public var description: String { get }
 
-    /// An IPv4 host address. Stores exactly an `in_addr`.
+    /// An IPv4 host address.
+    ///
+    /// Stores exactly an `in_addr`.
     @frozen
     public struct Address: RawRepresentable, Sendable, Hashable, BitwiseCopyable,  // BitwiseCopyable: Unix only
                            LosslessStringConvertible {
@@ -405,13 +413,19 @@ extension SocketAddress {
       /// `nil` unless exactly 4 bytes, in network order.
       public init?(bytes: some Collection<UInt8>)
 
-      /// `0.0.0.0`. The corresponding C constant is `INADDR_ANY`.
+      /// `0.0.0.0`.
+      ///
+      /// The corresponding C constant is `INADDR_ANY`.
       public static var any: Address { get }
 
-      /// `127.0.0.1`. The corresponding C constant is `INADDR_LOOPBACK`.
+      /// `127.0.0.1`.
+      ///
+      /// The corresponding C constant is `INADDR_LOOPBACK`.
       public static var loopback: Address { get }
 
-      /// `255.255.255.255`. The corresponding C constant is `INADDR_BROADCAST`.
+      /// `255.255.255.255`.
+      ///
+      /// The corresponding C constant is `INADDR_BROADCAST`.
       public static var broadcast: Address { get }
 
       /// `0.0.0.0`.
@@ -437,7 +451,9 @@ extension SocketAddress {
 
 ```swift
 extension SocketAddress {
-  /// An IPv6 socket address. Stores exactly a `sockaddr_in6`.
+  /// An IPv6 socket address.
+  ///
+  /// Stores exactly a `sockaddr_in6`.
   @frozen
   public struct IPv6: RawRepresentable, Sendable, Hashable, CustomStringConvertible {
     public var rawValue: CInterop.SockAddrIn6
@@ -458,10 +474,14 @@ extension SocketAddress {
     /// `sin6_scope_id`: an interface index for link-local scope.
     public var scopeID: UInt32 { get set }
 
-    /// `::` with the given port. The corresponding C constant is `in6addr_any`.
+    /// `::` with the given port.
+    ///
+    /// The corresponding C constant is `in6addr_any`.
     public static func any(port: UInt16) -> IPv6
 
-    /// `::1` with the given port. The corresponding C constant is `in6addr_loopback`.
+    /// `::1` with the given port.
+    ///
+    /// The corresponding C constant is `in6addr_loopback`.
     public static func loopback(port: UInt16) -> IPv6
 
     /// Parses an `IPv6.Address` string, optionally followed by `%zone`
@@ -471,7 +491,9 @@ extension SocketAddress {
     /// `[2001:db8::1]:443`, `[fe80::1%4]:80`.
     public var description: String { get }
 
-    /// An IPv6 host address. Stores exactly an `in6_addr`.
+    /// An IPv6 host address.
+    ///
+    /// Stores exactly an `in6_addr`.
     @frozen
     public struct Address: RawRepresentable, Sendable, Hashable,
                            LosslessStringConvertible {
@@ -491,10 +513,14 @@ extension SocketAddress {
         _ body: (UnsafeRawBufferPointer) throws(E) -> R
       ) throws(E) -> R
 
-      /// `::`. The corresponding C constant is `in6addr_any`.
+      /// `::`.
+      ///
+      /// The corresponding C constant is `in6addr_any`.
       public static var any: Address { get }
 
-      /// `::1`. The corresponding C constant is `in6addr_loopback`.
+      /// `::1`.
+      ///
+      /// The corresponding C constant is `in6addr_loopback`.
       public static var loopback: Address { get }
 
       /// `::ffff:a.b.c.d`.
@@ -573,7 +599,9 @@ extension CInterop.SockAddrStorage {
 
 ```swift
 extension SocketAddress {
-  /// A Unix-domain socket address. Stores exactly a `sockaddr_un`.
+  /// A Unix-domain socket address.
+  ///
+  /// Stores exactly a `sockaddr_un`.
   @frozen
   public struct Unix: RawRepresentable, Sendable, Hashable, BitwiseCopyable, CustomStringConvertible {
     public var rawValue: CInterop.SockAddrUn

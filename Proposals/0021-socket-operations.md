@@ -19,7 +19,7 @@ This proposal is the third in the sockets series, after [SYS-0019](0019-socket-d
 
 ## Motivation
 
-Adopters write these calls once per C library, plus a Windows path, and each platform-specific step, such as atomic non-blocking creation, SIGPIPE suppression, `EINTR` loops and Windows' `ioctlsocket`, is reimplemented in each package.
+Adopters write these calls once per C library, plus a Windows path, and each platform-specific step, such as atomic non-blocking creation, `SIGPIPE` suppression, `EINTR` loops and Windows' `ioctlsocket`, is reimplemented in each package.
 
 ### Non-blocking accept
 
@@ -85,7 +85,7 @@ With `accept(nonBlocking:)`, the same code runs on every platform, cleanup inclu
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so BlueSocket and swift-nio both opt out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
+On Unix, sending on a connection the peer has closed raises `SIGPIPE`, which ends the process by default, so BlueSocket and swift-nio both opt out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
 
 With this proposal, `send` passes `MSG_NOSIGNAL` itself on Unix (see **SIGPIPE** below).
 
@@ -169,7 +169,7 @@ return sent
 
 ## Proposed solution
 
-We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising SIGPIPE; we'd especially like feedback on this (see **SIGPIPE**).
+We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising `SIGPIPE`; we'd especially like feedback on this (see **SIGPIPE**).
 
 Socket options are in [SYS-0023](0023-socket-options.md).
 
@@ -181,7 +181,9 @@ See the **Appendix** for a table of Swift API to C mappings. All API is `@_alway
 
 ```swift
 extension SocketDescriptor {
-  /// Creates a socket. The corresponding C function is `socket` (Windows: `WSASocketW`).
+  /// Creates a socket.
+  ///
+  /// The corresponding C function is `socket` (Windows: `WSASocketW`).
   public static func open(
     _ domain: Domain,
     _ type: ConnectionType,
@@ -189,14 +191,20 @@ extension SocketDescriptor {
     options: OpenOptions = []
   ) throws(SocketError) -> SocketDescriptor
 
-  /// Closes the socket; never retried after `EINTR`. The corresponding C function is `close` (Windows: `closesocket`).
+  /// Closes the socket; never retried after `EINTR`.
+  ///
+  /// The corresponding C function is `close` (Windows: `closesocket`).
   public func close() throws(SocketError)
 
-  /// Shuts down part of a full-duplex connection. The corresponding C function is `shutdown`.
+  /// Shuts down part of a full-duplex connection.
+  ///
+  /// The corresponding C function is `shutdown`.
   public func shutdown(_ how: ShutdownKind) throws(SocketError)
 
   #if !os(Windows)
-  /// Creates a pair of connected sockets; the ends are interchangeable. The corresponding C function is `socketpair`.
+  /// Creates a pair of connected sockets; the ends are interchangeable.
+  ///
+  /// The corresponding C function is `socketpair`.
   public static func pair(
     _ domain: Domain,
     _ type: ConnectionType,
@@ -213,35 +221,49 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
-  /// Binds the socket to a local address. The corresponding C function is `bind`.
+  /// Binds the socket to a local address.
+  ///
+  /// The corresponding C function is `bind`.
   public func bind(
     to address: SocketAddress,
     retryOnInterrupt: Bool = true
   ) throws(SocketError)
 
-  /// Marks the socket as accepting connections; `backlog` is clamped to `CInt`. The corresponding C function is `listen`.
+  /// Marks the socket as accepting connections; `backlog` is clamped to `CInt`.
+  ///
+  /// The corresponding C function is `listen`.
   public func listen(backlog: Int) throws(SocketError)
 
-  /// Connects the socket to an address; not retried after `EINTR`. The corresponding C function is `connect`.
+  /// Connects the socket to an address; not retried after `EINTR`.
+  ///
+  /// The corresponding C function is `connect`.
   public func connect(to address: SocketAddress) throws(SocketError)
 
-  /// Accepts a connection. The corresponding C function is `accept`.
+  /// Accepts a connection.
+  ///
+  /// The corresponding C function is `accept`.
   public func accept(retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor
 
-  /// Accepts a connection and stores the peer's address in `client`. The corresponding C function is `accept`.
+  /// Accepts a connection and stores the peer's address in `client`.
+  ///
+  /// The corresponding C function is `accept`.
   public func accept(
     client: inout SocketAddress,
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> SocketDescriptor
 
   #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)  // where the OS has accept4
-  /// Accepts a connection, applying `options` atomically. The corresponding C function is `accept4`.
+  /// Accepts a connection, applying `options` atomically.
+  ///
+  /// The corresponding C function is `accept4`.
   public func accept(
     options: OpenOptions,
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> SocketDescriptor
 
-  /// Accepts a connection with `options` and stores the peer's address. The corresponding C function is `accept4`.
+  /// Accepts a connection with `options` and stores the peer's address.
+  ///
+  /// The corresponding C function is `accept4`.
   public func accept(
     client: inout SocketAddress,
     options: OpenOptions,
@@ -263,14 +285,22 @@ An interrupted or non-blocking connect finishes when the socket becomes writable
 
 ```swift
 extension SocketDescriptor {
-  /// Sends bytes on a connected socket; returns the count sent. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `send`.
+  /// Sends bytes on a connected socket; returns the count sent.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
+  /// The corresponding C function is `send`.
   public func send(
     _ buffer: RawSpan,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Sends bytes to `address`; returns the count sent. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
+  /// Sends bytes to `address`; returns the count sent.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
+  /// The corresponding C function is `sendto`.
   public func send(
     _ buffer: RawSpan,
     to address: SocketAddress,
@@ -278,14 +308,18 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives bytes into `buffer`; returns the kernel's count. The corresponding C function is `recv`.
+  /// Receives bytes into `buffer`; returns the kernel's count.
+  ///
+  /// The corresponding C function is `recv`.
   public func receive(
     into buffer: inout OutputRawSpan,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives bytes and stores the sender's address; returns the kernel's count. The corresponding C function is `recvfrom`.
+  /// Receives bytes and stores the sender's address; returns the kernel's count.
+  ///
+  /// The corresponding C function is `recvfrom`.
   public func receive(
     into buffer: inout OutputRawSpan,
     sender: inout SocketAddress,
@@ -297,14 +331,22 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
-  /// Sends bytes from an unsafe buffer. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `send`.
+  /// Sends bytes from an unsafe buffer.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
+  /// The corresponding C function is `send`.
   @unsafe public func send(
     _ buffer: UnsafeRawBufferPointer,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Sends bytes from an unsafe buffer to `address`. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
+  /// Sends bytes from an unsafe buffer to `address`.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
+  /// The corresponding C function is `sendto`.
   @unsafe public func send(
     _ buffer: UnsafeRawBufferPointer,
     to address: SocketAddress,
@@ -312,14 +354,18 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives bytes into an unsafe buffer; returns the kernel's count. The corresponding C function is `recv`.
+  /// Receives bytes into an unsafe buffer; returns the kernel's count.
+  ///
+  /// The corresponding C function is `recv`.
   @unsafe public func receive(
     into buffer: UnsafeMutableRawBufferPointer,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives bytes into an unsafe buffer and stores the sender's address. The corresponding C function is `recvfrom`.
+  /// Receives bytes into an unsafe buffer and stores the sender's address.
+  ///
+  /// The corresponding C function is `recvfrom`.
   @unsafe public func receive(
     into buffer: UnsafeMutableRawBufferPointer,
     sender: inout SocketAddress,
@@ -339,10 +385,14 @@ On Darwin, a plain `receive` on a Unix-domain socket whose peer passes descripto
 
 ```swift
 extension SocketDescriptor {
-  /// Returns the socket's local address. The corresponding C function is `getsockname`.
+  /// Returns the socket's local address.
+  ///
+  /// The corresponding C function is `getsockname`.
   public func localAddress() throws(SocketError) -> SocketAddress
 
-  /// Returns the connected peer's address. The corresponding C function is `getpeername`.
+  /// Returns the connected peer's address.
+  ///
+  /// The corresponding C function is `getpeername`.
   public func peerAddress() throws(SocketError) -> SocketAddress
 }
 ```
@@ -353,20 +403,26 @@ Getters have no `get` prefix and return their value, as released System's `stat(
 
 ```swift
 extension SocketDescriptor {
-  /// Binds to a C socket address of `addressLength` bytes. The corresponding C function is `bind`.
+  /// Binds to a C socket address of `addressLength` bytes.
+  ///
+  /// The corresponding C function is `bind`.
   @unsafe public func bind(
     to address: UnsafePointer<CInterop.SockAddr>,
     addressLength: CInterop.SocketLength,
     retryOnInterrupt: Bool = true
   ) throws(SocketError)
 
-  /// Connects to a C socket address of `addressLength` bytes. The corresponding C function is `connect`.
+  /// Connects to a C socket address of `addressLength` bytes.
+  ///
+  /// The corresponding C function is `connect`.
   @unsafe public func connect(
     to address: UnsafePointer<CInterop.SockAddr>,
     addressLength: CInterop.SocketLength
   ) throws(SocketError)
 
-  /// Accepts a connection; `clientLength` is the buffer's capacity in and the address length out. The corresponding C function is `accept`.
+  /// Accepts a connection; `clientLength` is the buffer's capacity in and the address length out.
+  ///
+  /// The corresponding C function is `accept`.
   @unsafe public func accept(
     client: UnsafeMutablePointer<CInterop.SockAddr>,
     clientLength: inout CInterop.SocketLength,
@@ -374,7 +430,9 @@ extension SocketDescriptor {
   ) throws(SocketError) -> SocketDescriptor
 
   #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)
-  /// Accepts a connection with `options` into a C address buffer. The corresponding C function is `accept4`.
+  /// Accepts a connection with `options` into a C address buffer.
+  ///
+  /// The corresponding C function is `accept4`.
   @unsafe public func accept(
     client: UnsafeMutablePointer<CInterop.SockAddr>,
     clientLength: inout CInterop.SocketLength,
@@ -383,7 +441,11 @@ extension SocketDescriptor {
   ) throws(SocketError) -> SocketDescriptor
   #endif
 
-  /// Sends bytes to a C socket address. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
+  /// Sends bytes to a C socket address.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
+  /// The corresponding C function is `sendto`.
   @unsafe public func send(
     _ buffer: RawSpan,
     to address: UnsafePointer<CInterop.SockAddr>,
@@ -392,7 +454,9 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives bytes and writes the sender's address to a C buffer. The corresponding C function is `recvfrom`.
+  /// Receives bytes and writes the sender's address to a C buffer.
+  ///
+  /// The corresponding C function is `recvfrom`.
   @unsafe public func receive(
     into buffer: inout OutputRawSpan,
     sender: UnsafeMutablePointer<CInterop.SockAddr>,
@@ -401,13 +465,17 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Writes the local address to a C buffer. The corresponding C function is `getsockname`.
+  /// Writes the local address to a C buffer.
+  ///
+  /// The corresponding C function is `getsockname`.
   @unsafe public func localAddress(
     into address: UnsafeMutablePointer<CInterop.SockAddr>,
     addressLength: inout CInterop.SocketLength
   ) throws(SocketError)
 
-  /// Writes the peer's address to a C buffer. The corresponding C function is `getpeername`.
+  /// Writes the peer's address to a C buffer.
+  ///
+  /// The corresponding C function is `getpeername`.
   @unsafe public func peerAddress(
     into address: UnsafeMutablePointer<CInterop.SockAddr>,
     addressLength: inout CInterop.SocketLength
@@ -423,15 +491,21 @@ Pointer-address forms exist for the span forms and for the plain and `options:` 
 
 ```swift
 extension SocketDescriptor {
-  /// Turns non-blocking mode on or off. The corresponding C function is `fcntl` (Windows: `ioctlsocket` with `FIONBIO`).
+  /// Turns non-blocking mode on or off.
+  ///
+  /// The corresponding C function is `fcntl` (Windows: `ioctlsocket` with `FIONBIO`).
   public func setNonBlocking(_ enabled: Bool) throws(SocketError)
 
   #if !os(Windows)
-  /// Returns whether the socket is in non-blocking mode. The corresponding C function is `fcntl`.
+  /// Returns whether the socket is in non-blocking mode.
+  ///
+  /// The corresponding C function is `fcntl`.
   public func isNonBlocking() throws(SocketError) -> Bool
   #endif
 
-  /// Creates a socket in the requested mode; `nonBlocking` wins over `options`. The corresponding C function is `socket` (Windows: `WSASocketW`, then `ioctlsocket` with `FIONBIO`).
+  /// Creates a socket in the requested mode; `nonBlocking` wins over `options`.
+  ///
+  /// The corresponding C function is `socket` (Windows: `WSASocketW`, then `ioctlsocket` with `FIONBIO`).
   public static func open(
     _ domain: Domain,
     _ type: ConnectionType,
@@ -440,13 +514,17 @@ extension SocketDescriptor {
     nonBlocking: Bool
   ) throws(SocketError) -> SocketDescriptor
 
-  /// Accepts a connection in the requested mode, on every platform. The corresponding C function is `accept4` or `accept`.
+  /// Accepts a connection in the requested mode, on every platform.
+  ///
+  /// The corresponding C function is `accept4` or `accept`.
   public func accept(
     nonBlocking: Bool,
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> SocketDescriptor
 
-  /// Accepts a connection in the requested mode and stores the peer's address. The corresponding C function is `accept4` or `accept`.
+  /// Accepts a connection in the requested mode and stores the peer's address.
+  ///
+  /// The corresponding C function is `accept4` or `accept`.
   public func accept(
     client: inout SocketAddress,
     nonBlocking: Bool,
@@ -462,10 +540,14 @@ The fused forms use `SOCK_NONBLOCK` where it exists, and otherwise call `fcntl` 
 ```swift
 #if os(Windows)
 extension SocketDescriptor {
-  /// Returns the number of bytes ready to read (datagram sockets: all queued bytes). The corresponding C function is `ioctlsocket` with `FIONREAD`.
+  /// Returns the number of bytes ready to read (datagram sockets: all queued bytes).
+  ///
+  /// The corresponding C function is `ioctlsocket` with `FIONREAD`.
   public func readableByteCount() throws(SocketError) -> Int
 
-  /// Returns whether all out-of-band data has been read. The corresponding C function is `ioctlsocket` with `SIOCATMARK`.
+  /// Returns whether all out-of-band data has been read.
+  ///
+  /// The corresponding C function is `ioctlsocket` with `SIOCATMARK`.
   public func isAtOutOfBandMark() throws(SocketError) -> Bool
 }
 #endif
@@ -475,15 +557,15 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises SIGPIPE, which by default ends the process with no error. Every send in this proposal and in [SYS-0022](0022-socket-messages.md) passes `MSG_NOSIGNAL` along with the caller's flags, so a broken connection throws `.brokenPipe` instead; POSIX requires `EPIPE` when `MSG_NOSIGNAL` suppresses the signal. Windows raises no signal. Portable code needs neither a flag nor `#if`, and passing `MessageFlags.noSignal` ([SYS-0019](0019-socket-descriptor.md)) is redundant.
+On Unix, sending on a connection the peer has closed raises `SIGPIPE`, which by default ends the process with no error. Every send in this proposal and in [SYS-0022](0022-socket-messages.md) passes `MSG_NOSIGNAL` along with the caller's flags, so a broken connection throws `.brokenPipe` instead; POSIX requires `EPIPE` when `MSG_NOSIGNAL` suppresses the signal. Windows raises no signal. Portable code needs neither a flag nor `#if`, and passing `MessageFlags.noSignal` ([SYS-0019](0019-socket-descriptor.md)) is redundant.
 
 **Open question.** This departs from C and from `FileDescriptor.write`, which pass flags through unchanged. `send` has no way to get the signal back, though a write through `fileDescriptor` still raises it. We'd especially like feedback on this choice; the pass-through alternative is the first entry in **Alternatives considered**.
 
-Before macOS 11, Darwin ignores `MSG_NOSIGNAL`; to suppress the signal there, set `SocketOption.noSigPipe` with [SYS-0023](0023-socket-options.md). The mechanisms per platform:
+Before macOS 11 and iOS 14, Darwin ignores `MSG_NOSIGNAL`; to suppress the signal there, set `SocketOption.noSigPipe` with [SYS-0023](0023-socket-options.md). The mechanisms per platform:
 
 | Platform | `MSG_NOSIGNAL` (passed by every send) | `SocketOption.noSigPipe` (`SO_NOSIGPIPE`; set with [SYS-0023](0023-socket-options.md)) | Other |
 |---|---|---|---|
-| Darwin | macOS 11 and later | yes | `fcntl(F_SETNOSIGPIPE)` sets the same flag |
+| Darwin | macOS 11, iOS 14 and later | yes | `fcntl(F_SETNOSIGPIPE)` sets the same flag |
 | Linux, Android | yes | no | |
 | FreeBSD | yes | yes | |
 | OpenBSD | yes | no | only per call, or ignoring the signal process-wide |
@@ -497,7 +579,7 @@ Before macOS 11, Darwin ignores `MSG_NOSIGNAL`; to suppress the signal there, se
 | `accept4(..., 0)` | n/a | blocking | blocking | blocking | n/a |
 | Non-blocking `connect` | `.nowInProgress` | `.nowInProgress`; `AF_UNIX` to a full backlog gives `.wouldBlock` | `.nowInProgress` | `.nowInProgress` | `.wouldBlock`; `select` reports failure in exceptfds |
 | Finishing a connect | wait for writability, then read `SO_ERROR` | same | same | same | same, but a failure shows in exceptfds |
-| Broken connection on send | `.brokenPipe`; before macOS 11, SIGPIPE unless `noSigPipe` is set | `.brokenPipe` | `.brokenPipe` | `.brokenPipe` | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
+| Broken connection on send | `.brokenPipe`; before macOS 11 and iOS 14, `SIGPIPE` unless `noSigPipe` is set | `.brokenPipe` | `.brokenPipe` | `.brokenPipe` | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
 | `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: can fail with `.wouldBlock`, and the handle stays open |
 | `connect` under `SA_RESTART` | never restarted | restarted, unless `SO_SNDTIMEO` is set | never restarted | never restarted | n/a |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
@@ -563,7 +645,7 @@ Windows ships with the same API as Unix. What differs:
 - `close` is `closesocket`. On a non-blocking socket with a nonzero linger it can fail with `.wouldBlock` while the handle stays open; System doesn't retry (as `FileDescriptor.close()` never does), and the docs tell the caller to call `close()` again, or to clear the linger or switch to blocking first.
 - `pair` is unavailable. A loopback emulation (as swift-corelibs-foundation does) could come later.
 - Errors are `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)). A non-blocking `connect` throws `.wouldBlock`, not `.nowInProgress`.
-- No SIGPIPE: a broken connection gives `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`.
+- No `SIGPIPE`: a broken connection gives `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`.
 - A datagram larger than the buffer: Winsock fills the buffer, then `receive` throws `.messageTooLong`; the span doesn't advance. A UDP receive after an ICMP port unreachable throws `.connectionReset`.
 - Non-blocking: `setNonBlocking` uses `ioctlsocket(FIONBIO)`. Windows can't report the mode, so `isNonBlocking()` is unavailable.
 
@@ -597,7 +679,7 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
 - A Windows `pair` emulated over loopback.
 - An `InputSpan`-style send that tracks consumption.
-- A way to get SIGPIPE back from `send`, if code turns out to need it.
+- A way to get `SIGPIPE` back from `send`, if code turns out to need it.
 - async/await integration.
 - `sendfile`/`TransmitFile`; overlapped I/O (`AcceptEx`, `ConnectEx`); a `WSAIoctl` wrapper.
 
@@ -605,15 +687,15 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 
 ### SIGPIPE
 
-We'd especially like feedback on how `send` handles SIGPIPE.
+We'd especially like feedback on how `send` handles `SIGPIPE`.
 
-- **`send` passing the caller's flags unchanged**, as C and `FileDescriptor.write` do. A send on a broken connection would then end the process unless the caller opts out: with `.noSignal`, behind `#if` because it's unavailable on Windows; with `SocketOption.noSigPipe` on Darwin and FreeBSD; or by ignoring SIGPIPE for the whole process.
+- **`send` passing the caller's flags unchanged**, as C and `FileDescriptor.write` do. A send on a broken connection would then end the process unless the caller opts out: with `.noSignal`, behind `#if` because it's unavailable on Windows; with `SocketOption.noSigPipe` on Darwin and FreeBSD; or by ignoring `SIGPIPE` for the whole process.
   - For it: each send would do exactly what its C function does, the caller would decide about the signal, and `send` would match `FileDescriptor.write`.
-  - Against it: the default ends the process without an error, and networking code opts out in practice. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD and sets `F_SETNOSIGPIPE` on Darwin; BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere; [swifter](https://github.com/httpswift/swifter/blob/1e4f51c92d7ca486242d8bf0722b99de2c3531aa/Xcode/Sources/Socket.swift#L214-L222) and [FlyingFox](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+Glibc.swift#L185) also opt out. Rust's standard library ignores SIGPIPE before `main`, and also passes `MSG_NOSIGNAL` on Linux and the BSDs and sets `SO_NOSIGPIPE` on Apple platforms. Python ignores SIGPIPE at startup. Go turns it into an `EPIPE` error except on standard output and standard error.
+  - Against it: the default ends the process without an error, and networking code opts out in practice. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD and sets `F_SETNOSIGPIPE` on Darwin; BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere; [swifter](https://github.com/httpswift/swifter/blob/1e4f51c92d7ca486242d8bf0722b99de2c3531aa/Xcode/Sources/Socket.swift#L214-L222) and [FlyingFox](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+Glibc.swift#L185) also opt out. Rust's standard library ignores `SIGPIPE` before `main`, and also passes `MSG_NOSIGNAL` on Linux and the BSDs and sets `SO_NOSIGPIPE` on Darwin. Python ignores `SIGPIPE` at startup. Go turns it into an `EPIPE` error except on standard output and standard error.
   - The two choices differ in what it costs to change course after release: adding a way to get the signal back is additive, while switching from pass-through to suppression would silently turn crashes into errors in code that already shipped.
-- **Setting `SO_NOSIGPIPE` when `open` creates a socket** (what Rust's standard library does on Apple platforms): it covers macOS before 11, but not sockets that System didn't create, and Linux, Android and OpenBSD don't have the option.
+- **Setting `SO_NOSIGPIPE` when `open` creates a socket** (what Rust's standard library does on Darwin): it covers Darwin before macOS 11 and iOS 14, but not sockets that System didn't create, and Linux, Android and OpenBSD don't have the option.
 - **A way to get the signal back from `send`**, such as a parameter: not proposed. We know of no code that wants the signal from a socket send, a write through `fileDescriptor` still raises it, and it can be added later without breaking anything.
-- **Ignoring SIGPIPE process-wide**, as Rust and Python do at startup and swift-nio does on Linux, Android and OpenBSD: a library shouldn't change signal handling for the whole process.
+- **Ignoring `SIGPIPE` process-wide**, as Rust and Python do at startup and swift-nio does on Linux, Android and OpenBSD: a library shouldn't change signal handling for the whole process.
 
 ### Other alternatives
 
@@ -622,7 +704,7 @@ We'd especially like feedback on how `send` handles SIGPIPE.
 - **`retryOnInterrupt` only on operations POSIX lists with `EINTR`**: lost; `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, and released System's `stat` takes it though POSIX lists no `EINTR` for `stat()`.
 - **`accept(options:)` as `accept` plus `fcntl`/`ioctlsocket` where `accept4` is missing**: lost; not atomic, and silently mapping one onto the other hides that inheritance differs by platform. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
 - **`accept(options:)` available everywhere, calling plain `accept` where `accept4` is missing**: lost; on Darwin the set's members express only `[]`, but on Windows a mismatch with the listener's inheritance needs `SetHandleInformation` after accepting, which isn't atomic, and released System doesn't emulate `dup3`.
-- **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: shipped System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
+- **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: lost; a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: released System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
 - **Non-throwing would-block variants returning `nil`** (swift-nio's shape): typed throws already make `.wouldBlock` allocation-free, and `FileDescriptor.read` throws.
 - **A helper that finishes a non-blocking `connect`**: it needs readiness polling, which is out of scope.
 - **`receive(filling:)` looping variant**: streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".

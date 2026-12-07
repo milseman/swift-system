@@ -195,7 +195,7 @@ See the **Appendix** for a table of Swift API to C mappings.
 
 All API is `@_alwaysEmitIntoClient`, except the `description` properties, which follow [SYS-0019](0019-socket-descriptor.md)'s. Every operation throws `SocketError`. Entries with unsafe types in their signatures are marked `@unsafe`, following SE-0458. New API is `@available(System 199, *)` until a release is assigned, and entries that take spans add the standard library's span availability in package builds.
 
-On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `sendMessages`) passes `MSG_NOSIGNAL` along with the caller's flags, as [SYS-0021](0021-socket-operations.md)'s `send` does, so a broken connection throws `.brokenPipe` instead of raising SIGPIPE. This is an open question in SYS-0021; feedback is welcome there.
+On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `sendMessages`) passes `MSG_NOSIGNAL` along with the caller's flags, as [SYS-0021](0021-socket-operations.md)'s `send` does, so a broken connection throws `.brokenPipe` instead of raising `SIGPIPE`. This is an open question in SYS-0021; feedback is welcome there.
 
 ### Message operations
 
@@ -298,7 +298,7 @@ Unsafe forms:
 extension SocketDescriptor {
   /// Sends from several buffers, with an optional address and raw control bytes.
   ///
-  /// More than `maximumBufferCount` (1024) buffers fails with `.messageTooLong`.
+  /// Passing more than `maximumBufferCount` (1024) buffers throws `.messageTooLong`.
   ///
   /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
   /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
@@ -360,7 +360,7 @@ extension SocketDescriptor {
 ```swift
 extension SocketDescriptor {
   /// The most buffers one vectored call accepts: `IOV_MAX` (1024) on every
-  /// Unix platform, and System's own limit (1024) on Windows. More fail with
+  /// Unix platform, and System's own limit (1024) on Windows. Passing more throws
   /// `.messageTooLong`.
   public static var maximumBufferCount: Int { get }
 }
@@ -375,7 +375,7 @@ extension SocketDescriptor {
   /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
   /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
-  /// The corresponding C function is `sendmsg`; on Windows, `WSASend`.
+  /// The corresponding C function is `sendmsg` (Windows: `WSASend`).
   @unsafe
   public func send(
     buffers: UnsafeBufferPointer<UnsafeRawBufferPointer>,
@@ -388,7 +388,7 @@ extension SocketDescriptor {
   /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
   /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
-  /// The corresponding C function is `sendmsg`; on Windows, `WSASendTo`.
+  /// The corresponding C function is `sendmsg` (Windows: `WSASendTo`).
   @unsafe
   public func send(
     buffers: UnsafeBufferPointer<UnsafeRawBufferPointer>,
@@ -399,7 +399,7 @@ extension SocketDescriptor {
 
   /// Receives into several buffers.
   ///
-  /// The corresponding C function is `recvmsg`; on Windows, `WSARecv`.
+  /// The corresponding C function is `recvmsg` (Windows: `WSARecv`).
   @unsafe
   public func receive(
     intoBuffers buffers: UnsafeBufferPointer<UnsafeMutableRawBufferPointer>,
@@ -409,7 +409,7 @@ extension SocketDescriptor {
 
   /// Receives into several buffers and reports the sender's address.
   ///
-  /// The corresponding C function is `recvmsg`; on Windows, `WSARecvFrom`.
+  /// The corresponding C function is `recvmsg` (Windows: `WSARecvFrom`).
   @unsafe
   public func receive(
     intoBuffers buffers: UnsafeBufferPointer<UnsafeMutableRawBufferPointer>,
@@ -1037,7 +1037,7 @@ Ships:
 | `send(buffers:)`, `receive(intoBuffers:)` | `WSASend`, `WSASendTo`, `WSARecv`, `WSARecvFrom` | any socket type |
 | `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages` | `WSACMSGHDR` layout | |
 | `ipv4PacketInfo`, `ipv6PacketInfo`, `explicitCongestionNotification`, `udpReceivedSegmentSize`, `typeOfService`, `trafficClass` | `IP_PKTINFO`, `IPV6_PKTINFO`, `IP_ECN`/`IPV6_ECN`, `UDP_COALESCED_INFO`, `IP_TOS`, `IPV6_TCLASS` | |
-| `appendIPv4SourceAddress`, `appendIPv6PacketInfo`, `appendExplicitCongestionNotification` | `IP_PKTINFO` (`IN_PKTINFO`), `IPV6_PKTINFO`, `IP_ECN`/`IPV6_ECN` | send control data per the WSAMSG remarks |
+| `appendIPv4SourceAddress`, `appendIPv6PacketInfo`, `appendExplicitCongestionNotification` | `IP_PKTINFO` (`IN_PKTINFO`), `IPV6_PKTINFO`, `IP_ECN`/`IPV6_ECN` | send control data per the `WSAMSG` remarks |
 
 Lags or never ships:
 
