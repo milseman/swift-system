@@ -87,7 +87,7 @@ With `accept(nonBlocking:)`, the same code runs on every platform, cleanup inclu
 
 On Unix, sending on a connection the peer has closed raises SIGPIPE, which ends the process by default, so BlueSocket and swift-nio both opt out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin ([`SocketProtocols.swift:85-93, 113`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113)).
 
-> TODO (prose): whether `send` suppresses SIGPIPE by default is still open (see **SIGPIPE** below); this example uses the explicit flag, which works either way.
+With this proposal, `send` passes `MSG_NOSIGNAL` itself on Unix (see **SIGPIPE** below).
 
 [BlueSocket's `write(from:bufSize:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L2968-L3045) (excerpt; the TLS delegate path is left out):
 
@@ -144,7 +144,7 @@ var sent = 0
 while sent < bufSize {
     let chunk = UnsafeRawBufferPointer(start: buffer.advanced(by: sent), count: Int(bufSize - sent))
     do {
-        sent += try socket.send(chunk, flags: .noSignal, retryOnInterrupt: false)
+        sent += try socket.send(chunk, retryOnInterrupt: false)
     } catch SocketError.wouldBlock where !isBlocking {
         // We have written out as much as we can...
         return sent
@@ -158,7 +158,7 @@ while sent < bufSize {
 return sent
 ```
 
-`.noSignal` is `MSG_NOSIGNAL`, which Darwin has from macOS 11. BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
+`send` passes `MSG_NOSIGNAL` itself, so the call needs neither the flag nor `#if`. BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
 
 ### More candidates
 
@@ -169,7 +169,7 @@ return sent
 
 ## Proposed solution
 
-We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`.
+We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries. Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising SIGPIPE; we'd especially like feedback on this (see **SIGPIPE**).
 
 Socket options are in [SYS-0023](0023-socket-options.md).
 
@@ -263,14 +263,14 @@ An interrupted or non-blocking connect finishes when the socket becomes writable
 
 ```swift
 extension SocketDescriptor {
-  /// Sends bytes on a connected socket; returns the count sent. The corresponding C function is `send`.
+  /// Sends bytes on a connected socket; returns the count sent. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `send`.
   public func send(
     _ buffer: RawSpan,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Sends bytes to `address`; returns the count sent. The corresponding C function is `sendto`.
+  /// Sends bytes to `address`; returns the count sent. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
   public func send(
     _ buffer: RawSpan,
     to address: SocketAddress,
@@ -297,14 +297,14 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
-  /// Sends bytes from an unsafe buffer. The corresponding C function is `send`.
+  /// Sends bytes from an unsafe buffer. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `send`.
   @unsafe public func send(
     _ buffer: UnsafeRawBufferPointer,
     flags: MessageFlags = [],
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Sends bytes from an unsafe buffer to `address`. The corresponding C function is `sendto`.
+  /// Sends bytes from an unsafe buffer to `address`. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
   @unsafe public func send(
     _ buffer: UnsafeRawBufferPointer,
     to address: SocketAddress,
@@ -383,7 +383,7 @@ extension SocketDescriptor {
   ) throws(SocketError) -> SocketDescriptor
   #endif
 
-  /// Sends bytes to a C socket address. The corresponding C function is `sendto`.
+  /// Sends bytes to a C socket address. On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws `Errno.brokenPipe` instead of raising `SIGPIPE`. The corresponding C function is `sendto`.
   @unsafe public func send(
     _ buffer: RawSpan,
     to address: UnsafePointer<CInterop.SockAddr>,
@@ -475,11 +475,13 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 
 ### SIGPIPE
 
-> TODO: open question: `MessageFlags.noSignal` is unavailable on Windows ([SYS-0019](0019-socket-descriptor.md)), so portable code that passes `.noSignal` needs `#if`. Decide whether `send` suppresses SIGPIPE itself (Rust's standard library does, with `MSG_NOSIGNAL` on its stream writes), which would make `.noSignal` unnecessary in portable code, or keep passing the caller's flags unchanged and document the `#if`.
+On Unix, sending on a connection the peer has closed raises SIGPIPE, which by default ends the process with no error. Every send in this proposal and in [SYS-0022](0022-socket-messages.md) passes `MSG_NOSIGNAL` along with the caller's flags, so a broken connection throws `.brokenPipe` instead; POSIX requires `EPIPE` when `MSG_NOSIGNAL` suppresses the signal. Windows raises no signal. Portable code needs neither a flag nor `#if`, and passing `MessageFlags.noSignal` ([SYS-0019](0019-socket-descriptor.md)) is redundant.
 
-> TODO (prose): on Unix, sending on a connection the peer has closed raises SIGPIPE, which by default ends the process with no error. `send` passes exactly the caller's flags, as `FileDescriptor.write` does; the docs list the opt-outs. POSIX: `EPIPE` "shall still be returned" when `MSG_NOSIGNAL` suppresses the signal.
+**Open question.** This departs from C and from `FileDescriptor.write`, which pass flags through unchanged. `send` has no way to get the signal back, though a write through `fileDescriptor` still raises it. We'd especially like feedback on this choice; the pass-through alternative is the first entry in **Alternatives considered**.
 
-| Platform | `MessageFlags.noSignal` (`MSG_NOSIGNAL`) | `SocketOption.noSigPipe` (`SO_NOSIGPIPE`; set with [SYS-0023](0023-socket-options.md)) | Other |
+Before macOS 11, Darwin ignores `MSG_NOSIGNAL`; to suppress the signal there, set `SocketOption.noSigPipe` with [SYS-0023](0023-socket-options.md). The mechanisms per platform:
+
+| Platform | `MSG_NOSIGNAL` (passed by every send) | `SocketOption.noSigPipe` (`SO_NOSIGPIPE`; set with [SYS-0023](0023-socket-options.md)) | Other |
 |---|---|---|---|
 | Darwin | macOS 11 and later | yes | `fcntl(F_SETNOSIGPIPE)` sets the same flag |
 | Linux, Android | yes | no | |
@@ -495,7 +497,7 @@ There's no general `ioctlsocket` wrapper: it has exactly three commands, and `FI
 | `accept4(..., 0)` | n/a | blocking | blocking | blocking | n/a |
 | Non-blocking `connect` | `.nowInProgress` | `.nowInProgress`; `AF_UNIX` to a full backlog gives `.wouldBlock` | `.nowInProgress` | `.nowInProgress` | `.wouldBlock`; `select` reports failure in exceptfds |
 | Finishing a connect | wait for writability, then read `SO_ERROR` | same | same | same | same, but a failure shows in exceptfds |
-| Broken connection on send | SIGPIPE, or `.brokenPipe` when suppressed | same | same | same | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
+| Broken connection on send | `.brokenPipe`; before macOS 11, SIGPIPE unless `noSigPipe` is set | `.brokenPipe` | `.brokenPipe` | `.brokenPipe` | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
 | `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: can fail with `.wouldBlock`, and the handle stays open |
 | `connect` under `SA_RESTART` | never restarted | restarted, unless `SO_SNDTIMEO` is set | never restarted | never restarted | n/a |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
@@ -595,10 +597,25 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
 - A Windows `pair` emulated over loopback.
 - An `InputSpan`-style send that tracks consumption.
+- A way to get SIGPIPE back from `send`, if code turns out to need it.
 - async/await integration.
 - `sendfile`/`TransmitFile`; overlapped I/O (`AcceptEx`, `ConnectEx`); a `WSAIoctl` wrapper.
 
 ## Alternatives considered
+
+### SIGPIPE
+
+We'd especially like feedback on how `send` handles SIGPIPE.
+
+- **`send` passing the caller's flags unchanged**, as C and `FileDescriptor.write` do. A send on a broken connection would then end the process unless the caller opts out: with `.noSignal`, behind `#if` because it's unavailable on Windows; with `SocketOption.noSigPipe` on Darwin and FreeBSD; or by ignoring SIGPIPE for the whole process.
+  - For it: each send would do exactly what its C function does, the caller would decide about the signal, and `send` would match `FileDescriptor.write`.
+  - Against it: the default ends the process without an error, and networking code opts out in practice. swift-nio ignores the signal process-wide on Linux, Android and OpenBSD and sets `F_SETNOSIGPIPE` on Darwin; BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere; [swifter](https://github.com/httpswift/swifter/blob/1e4f51c92d7ca486242d8bf0722b99de2c3531aa/Xcode/Sources/Socket.swift#L214-L222) and [FlyingFox](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingSocks/Sources/Socket+Glibc.swift#L185) also opt out. Rust's standard library ignores SIGPIPE before `main`, and also passes `MSG_NOSIGNAL` on Linux and the BSDs and sets `SO_NOSIGPIPE` on Apple platforms. Python ignores SIGPIPE at startup. Go turns it into an `EPIPE` error except on standard output and standard error.
+  - The two choices differ in what it costs to change course after release: adding a way to get the signal back is additive, while switching from pass-through to suppression would silently turn crashes into errors in code that already shipped.
+- **Setting `SO_NOSIGPIPE` when `open` creates a socket** (what Rust's standard library does on Apple platforms): it covers macOS before 11, but not sockets that System didn't create, and Linux, Android and OpenBSD don't have the option.
+- **A way to get the signal back from `send`**, such as a parameter: not proposed. We know of no code that wants the signal from a socket send, a write through `fileDescriptor` still raises it, and it can be added later without breaking anything.
+- **Ignoring SIGPIPE process-wide**, as Rust and Python do at startup and swift-nio does on Linux, Android and OpenBSD: a library shouldn't change signal handling for the whole process.
+
+### Other alternatives
 
 - **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
 - **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform.
@@ -614,7 +631,6 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 - **`getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
 - **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
 - **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
-- **`send` adding `MSG_NOSIGNAL` automatically**: lost; `send` passes the caller's flags unchanged, as `FileDescriptor.write` does.
 - **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
 - **A raw `ioctlsocket` wrapper**: lost; it has only three commands, and `FIONBIO` is already `setNonBlocking`.
 - **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: left out for now; they can be added later.

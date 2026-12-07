@@ -195,11 +195,16 @@ See the **Appendix** for a table of Swift API to C mappings.
 
 All API is `@_alwaysEmitIntoClient`, except the `description` properties, which follow [SYS-0019](0019-socket-descriptor.md)'s. Every operation throws `SocketError`. Entries with unsafe types in their signatures are marked `@unsafe`, following SE-0458. New API is `@available(System 199, *)` until a release is assigned, and entries that take spans add the standard library's span availability in package builds.
 
+On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `sendMessages`) passes `MSG_NOSIGNAL` along with the caller's flags, as [SYS-0021](0021-socket-operations.md)'s `send` does, so a broken connection throws `.brokenPipe` instead of raising SIGPIPE. This is an open question in SYS-0021; feedback is welcome there.
+
 ### Message operations
 
 ```swift
 extension SocketDescriptor {
   /// Sends bytes with ancillary data.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
   /// The corresponding C function is `sendmsg`.
   public func sendMessage(
@@ -210,6 +215,9 @@ extension SocketDescriptor {
   ) throws(SocketError) -> Int
 
   /// Sends bytes with ancillary data to an address.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
   /// The corresponding C function is `sendmsg`.
   public func sendMessage(
@@ -292,6 +300,9 @@ extension SocketDescriptor {
   ///
   /// More than `maximumBufferCount` (1024) buffers fails with `.messageTooLong`.
   ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
   /// The corresponding C function is `sendmsg`.
   @unsafe
   public func sendMessage(
@@ -320,6 +331,9 @@ extension SocketDescriptor {
   ) throws(SocketError) -> ReceivedMessage
 
   /// Sends using a caller-built message header, unchanged.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
   /// The corresponding C function is `sendmsg`.
   @unsafe
@@ -358,6 +372,9 @@ extension SocketDescriptor {
 extension SocketDescriptor {
   /// Sends from several buffers.
   ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  ///
   /// The corresponding C function is `sendmsg`; on Windows, `WSASend`.
   @unsafe
   public func send(
@@ -367,6 +384,9 @@ extension SocketDescriptor {
   ) throws(SocketError) -> Int
 
   /// Sends from several buffers to an address.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
   /// The corresponding C function is `sendmsg`; on Windows, `WSASendTo`.
   @unsafe
@@ -867,6 +887,9 @@ Both packet-info structs have public memberwise initializers, as [SYS-0020](0020
 extension SocketDescriptor {
   /// Sends several messages in one call. Returns the number sent; each
   /// message's `msg_len` is set.
+  ///
+  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
+  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
   ///
   /// The corresponding C function is `sendmmsg`.
   @unsafe
