@@ -163,7 +163,7 @@ Each type is nested in `SocketDescriptor`. `.local` and `.unix` share a value, a
 
 ### `MessageFlags` (`OptionSet`)
 
-Every option set in the series (`MessageFlags`, `OpenOptions`, `ResolutionFlags`, `ReverseResolutionFlags`) declares `public let rawValue` (Settled 2026-12-03, Michael). Building a set up still works (`flags.insert(...)`): the standard library's `formUnion` assigns `self = Self(rawValue: ...)`. Only in-place bit edits on `rawValue` are lost. Precedent: released `FilePermissions` (`let`); released `FileDescriptor.OpenOptions` uses `var`.
+Every option set in the series (`MessageFlags`, `OpenOptions`, `ResolutionFlags`, `ReverseResolutionFlags`) declares `public let rawValue` (Settled 2026-12-03, Michael). Building a set up still works (`flags.insert(...)`): the standard library's `formUnion` assigns `self = Self(rawValue: ...)`. Only in-place bit edits on `rawValue` are lost. Precedent: released `FilePermissions` (`let`); released `FileDescriptor.OpenOptions` uses `var`. The same rule covers the constant types (Settled 2026-12-07, Michael: `let` unless the value is meant to be mutated across lines, as configuration structs may be): SYS-0019's `Domain`, `ConnectionType`, `ProtocolID`, `ShutdownKind`, `OptionLevel` and the option-name types; SYS-0020's `NetworkInterface` and host `Address` types; SYS-0022's `AncillaryMessageType` and `ExplicitCongestionNotification`. The socket address types (`IPv4`, `IPv6`, `Unix`), `ResolutionHints` and the result structs keep `var`.
 
 | Member | C | Availability | Note |
 |---|---|---|---|
@@ -535,7 +535,7 @@ extension SocketAddress {
 
     @frozen public struct Address: RawRepresentable, Sendable, Hashable, BitwiseCopyable,
                                    LosslessStringConvertible {   // BitwiseCopyable on Unix only
-      public var rawValue: CInterop.InAddr
+      public let rawValue: CInterop.InAddr
       public init(rawValue: CInterop.InAddr)
       public init(_ a: UInt8, _ b: UInt8, _ c: UInt8, _ d: UInt8)   // Address(127, 0, 0, 1)
       public init(bits: UInt32)                     // host byte order: 0x7F00_0001 is 127.0.0.1
@@ -568,7 +568,7 @@ extension SocketAddress {
 
     @frozen public struct Address: RawRepresentable, Sendable, Hashable,
                                    LosslessStringConvertible {   // not BitwiseCopyable (Proposed)
-      public var rawValue: CInterop.In6Addr
+      public let rawValue: CInterop.In6Addr
       public init(rawValue: CInterop.In6Addr)
       public init(_ g0: UInt16, _ g1: UInt16, _ g2: UInt16, _ g3: UInt16,
                   _ g4: UInt16, _ g5: UInt16, _ g6: UInt16, _ g7: UInt16)   // groups in host order
@@ -701,7 +701,7 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
 
 ```swift
 @frozen public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
-  public var rawValue: UInt32                   // the interface index; 0 means "none"
+  public let rawValue: UInt32                   // the interface index; 0 means "none"
   public init(rawValue: UInt32)
   public init?(named name: UnsafePointer<CChar>) // if_nametoindex, bytes unchanged; nil when it returns 0
   public init?(named name: String)              // convenience over the C-string form; Windows: wide string to ConvertInterfaceNameToLuidW
@@ -1350,8 +1350,8 @@ extension SocketDescriptor {
 
 ```swift
 @frozen public struct AncillaryMessageType: Hashable, Sendable, Codable, CustomStringConvertible {
-  public var level: OptionLevel      // cmsg_level
-  public var rawValue: CInt          // cmsg_type
+  public let level: OptionLevel      // cmsg_level
+  public let rawValue: CInt          // cmsg_type
   public init(level: OptionLevel, rawValue: CInt)
 }
 ```
@@ -1559,7 +1559,7 @@ mutating func appendIPv6PacketInfo(_ info: IPv6PacketInfo)
 
 // TOS, traffic class and ECN
 @frozen struct ExplicitCongestionNotification: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
-  var rawValue: CInt                                 // the low 2 bits: IPTOS_ECN_*
+  let rawValue: CInt                                 // the low 2 bits: IPTOS_ECN_*
   init(rawValue: CInt)
   static var notCapable: Self { get }                // 0b00 (Not-ECT)
   static var capable1: Self { get }                  // 0b01 (ECT(1))

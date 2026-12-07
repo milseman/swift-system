@@ -382,7 +382,7 @@ extension SocketDescriptor {
   /// Communications domain, identifying the protocol family.
   @frozen
   public struct Domain: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Unspecified domain.
@@ -462,7 +462,7 @@ extension SocketDescriptor {
   /// The socket type, specifying the semantics of communication.
   @frozen
   public struct ConnectionType: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Sequenced, reliable, two-way, connection-based byte streams.
@@ -504,7 +504,7 @@ extension SocketDescriptor {
   /// Identifies a particular protocol to use for communication.
   @frozen
   public struct ProtocolID: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Default protocol for the domain and socket type; the same value as `ip`.
@@ -646,7 +646,7 @@ extension SocketDescriptor {
   /// Specifies which parts of a full-duplex connection to shut down.
   @frozen
   public struct ShutdownKind: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Disallow further receives.
@@ -719,7 +719,7 @@ extension SocketDescriptor {
   /// The protocol level at which a socket option is defined.
   @frozen
   public struct OptionLevel: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Socket-level options.
@@ -770,7 +770,7 @@ extension SocketDescriptor {
   /// Socket-level option names.
   @frozen
   public struct SocketOption: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Enable debugging.
@@ -905,7 +905,7 @@ extension SocketDescriptor {
   /// TCP-level option names.
   @frozen
   public struct TCPOption: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Disable the Nagle algorithm.
@@ -962,7 +962,7 @@ extension SocketDescriptor {
   /// UDP-level option names.
   @frozen
   public struct UDPOption: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     #if os(Linux) || os(Android)
@@ -987,7 +987,7 @@ extension SocketDescriptor {
   /// IPv4-level option names.
   @frozen
   public struct IPOption: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// The application supplies the IP header (raw sockets only).
@@ -1079,7 +1079,7 @@ extension SocketDescriptor {
   /// IPv6-level option names.
   @frozen
   public struct IPv6Option: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Restrict the socket to IPv6 only.
@@ -1160,7 +1160,7 @@ extension SocketDescriptor {
   /// Local (Unix domain) option names.
   @frozen
   public struct LocalOption: RawRepresentable, Sendable, Hashable, Codable {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Credentials of the connected peer.

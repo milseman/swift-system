@@ -411,10 +411,10 @@ extension SocketDescriptor {
   @frozen
   public struct AncillaryMessageType: Hashable, Sendable, Codable, CustomStringConvertible {
     /// The protocol level (`cmsg_level`).
-    public var level: OptionLevel
+    public let level: OptionLevel
 
     /// The type number within the level (`cmsg_type`).
-    public var rawValue: CInt
+    public let rawValue: CInt
 
     public init(level: OptionLevel, rawValue: CInt)
 
@@ -753,7 +753,7 @@ extension SocketDescriptor {
   /// TOS byte or traffic class.
   @frozen
   public struct ExplicitCongestionNotification: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
-    public var rawValue: CInt
+    public let rawValue: CInt
     public init(rawValue: CInt)
 
     /// Not ECN-capable transport, Not-ECT (0b00).

@@ -1,13 +1,11 @@
 # Socket Addresses and Name Resolution for Swift System
 
 * Proposal: [SYS-0020](0020-socket-addresses-and-resolution.md)
-* Author: [Michael Ilseman](https://github.com/milseman)
+* Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey)
 * Review Manager: TBD
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-
-> TODO (header): co-authors, if any.
 
 #### Revision history
 
@@ -394,7 +392,7 @@ extension SocketAddress {
     @frozen
     public struct Address: RawRepresentable, Sendable, Hashable, BitwiseCopyable,  // BitwiseCopyable: Unix only
                            LosslessStringConvertible {
-      public var rawValue: CInterop.InAddr
+      public let rawValue: CInterop.InAddr
       public init(rawValue: CInterop.InAddr)
 
       /// `Address(127, 0, 0, 1)`.
@@ -477,7 +475,7 @@ extension SocketAddress {
     @frozen
     public struct Address: RawRepresentable, Sendable, Hashable,
                            LosslessStringConvertible {
-      public var rawValue: CInterop.In6Addr
+      public let rawValue: CInterop.In6Addr
       public init(rawValue: CInterop.In6Addr)
 
       /// Eight groups, each in host byte order.
@@ -531,7 +529,7 @@ Notes:
 
 - **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
 - **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` (on Unix) and `Unix` declare it, so they work with [SYS-0022](0022-socket-messages.md)'s `unsafeValue(as:)` and `appendMessage(_:value:)`. `IPv6` and `IPv6.Address` don't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` doesn't declare it either.
-- **`rawValue`** follows `Stat`: public, mutable, not validated.
+- **`rawValue`:** on the socket address types (`IPv4`, `IPv6`, `Unix`) it follows `Stat`: public, mutable, not validated, so fields such as the port can be edited in place. The host `Address` types are plain values, and declare it with `let`.
 - **Ports** are in host byte order everywhere.
 - **Equality:** `IPv4` compares family, port and address, ignoring `sin_zero` and `sin_len`. `IPv6` is strict: family, port, the whole `sin6_flowinfo`, address and scope ID. The host `Address` types compare their bits. swift-nio uses the same semantics.
 
@@ -665,7 +663,7 @@ There's no `ExpressibleByStringLiteral` in this proposal; see **Future direction
 @frozen
 public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
   /// The interface index; 0 means "none".
-  public var rawValue: UInt32
+  public let rawValue: UInt32
   public init(rawValue: UInt32)
 
   /// Looks up an interface by its name, a C string passed unchanged.
