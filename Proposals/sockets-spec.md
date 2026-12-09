@@ -974,7 +974,7 @@ static func pair(_ domain: Domain, _ type: ConnectionType, protocol: ProtocolID 
 
 // Connections (Settled)
 func bind(to address: SocketAddress, retryOnInterrupt: Bool = true) throws(SocketError)   // Linux and FreeBSD AF_UNIX bind can return EINTR
-func listen(backlog: Int) throws(SocketError)          // CInt(clamping: backlog); every kernel caps it at its own maximum, and negative values also mean the maximum on Linux, Darwin, FreeBSD and OpenBSD. Windows SOMAXCONN is 0x7fffffff (Winsock 2 winsock2.h; windows-sys reports the old winsock.h value 5)
+func listen(backlog: Int) throws(SocketError)          // CInt(clamping: backlog); every platform caps it at its own maximum, and negative values also mean the maximum on Linux, Darwin, FreeBSD and OpenBSD. Windows SOMAXCONN is 0x7fffffff (Winsock 2 winsock2.h; windows-sys reports the old winsock.h value 5)
 func connect(to address: SocketAddress) throws(SocketError)                           // no retryOnInterrupt. An interrupted or non-blocking connect finishes asynchronously (§13)
 func accept(retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor    // accept(fd, NULL, NULL)
 func accept(client: inout SocketAddress, retryOnInterrupt: Bool = true) throws(SocketError) -> SocketDescriptor
@@ -1516,6 +1516,10 @@ Consequences:
 
 These are extensions on `AncillaryMessageBuffer` and `UnsafeMutableAncillaryMessages` (appends), on `AncillaryMessageBuffer` and `UnsafeAncillaryMessages` (buffer-level searches), and on both `Message` types (decoders), except that the descriptor decoder and `closeReceivedDescriptors()` exist only on the owning buffer (below). Each decoder returns `nil` when the message is a different type or the wrong size. P2 host types are §6.4's `SocketAddress.IPv4.Address` and `SocketAddress.IPv6.Address`. `IPv4PacketInfo`, `IPv6PacketInfo` and `ExplicitCongestionNotification` nest under `SocketDescriptor`, like every §12 type. `IPv4PacketInfo.destination` is named for its role (it is receive-only and sits beside `localAddress`); `IPv6PacketInfo.address` is the destination when received and the source when sent. Both packet-info structs get public memberwise initializers (Proposed), as `ResolvedAddress` does (§7.1): a public struct's implicit initializer is internal, so outside System `appendIPv6PacketInfo(_:)` couldn't be called (compile check). The same applies to every public struct whose fields are public (Proposed).
 
+**Decoders exist on every platform (Settled 2026-12-09, Michael).** Every decoder except `rawTimestamp` is declared everywhere and returns `nil` where the platform never delivers its message (12.3's table shows where each arrives); message types and appends exist only where the platform has the message. A decoder only reads, so a cross-platform receive loop (swift-nio's `ControlMessageParser`) needs no `#if`. `rawTimestamp` stays Unix-only because Windows delivers a timestamp counter it doesn't read (12.6). Widening availability later would have been compatible; narrowing it would not. Alternatives considered: decoders only where their message exists, as before (the pitch 4 Motivation example then didn't compile on Darwin, FreeBSD or OpenBSD).
+
+**`appendIPv4SourceAddress` interface (Settled 2026-12-09, Michael):** `interfaceIndex: NetworkInterface? = nil`, where `nil` means the system chooses, as §10's multicast calls take `NetworkInterface? = nil`. Alternatives considered: `NetworkInterface = NetworkInterface(rawValue: 0)`, the magic value §10 rejects (6.8: 0 means "none"). `IPv6PacketInfo.interfaceIndex` stays non-optional, mirroring `in6_pktinfo`; 0 there means the kernel chooses when sending (RFC 3542 section 6.1).
+
 ```swift
 // Descriptor passing (SCM_RIGHTS)
 mutating func append(descriptors: some Collection<FileDescriptor>)     // Unix
@@ -1531,24 +1535,24 @@ mutating func closeReceivedDescriptors() -> Int                          // Anci
                                                                         // after a Darwin or FreeBSD peek
 
 // IPv4 packet info
-struct IPv4PacketInfo: Hashable, Sendable {
+@frozen struct IPv4PacketInfo: Hashable, Sendable {
   var destination: SocketAddress.IPv4.Address       // ipi_addr
   var localAddress: SocketAddress.IPv4.Address?     // ipi_spec_dst (Unix); nil on Windows
   var interfaceIndex: NetworkInterface              // ipi_ifindex (6.8)
   public init(destination: SocketAddress.IPv4.Address, localAddress: SocketAddress.IPv4.Address? = nil,
               interfaceIndex: NetworkInterface)     // public memberwise initializer (Proposed)
 }
-var ipv4PacketInfo: IPv4PacketInfo? { get }         // Message: Darwin, Linux, Windows
-var ipv4ReceivedDestinationAddress: SocketAddress.IPv4.Address? { get }   // Message: Darwin, FreeBSD, OpenBSD
-var ipv4ReceivedInterfaceIndex: NetworkInterface? { get }   // Message: sockaddr_dl.sdl_index; Darwin, FreeBSD, OpenBSD
+var ipv4PacketInfo: IPv4PacketInfo? { get }         // Message: delivered on Darwin, Linux, Windows
+var ipv4ReceivedDestinationAddress: SocketAddress.IPv4.Address? { get }   // Message: delivered on Darwin, FreeBSD, OpenBSD
+var ipv4ReceivedInterfaceIndex: NetworkInterface? { get }   // Message: sockaddr_dl.sdl_index; delivered on Darwin, FreeBSD, OpenBSD
 var ipv4PacketInfo: IPv4PacketInfo? { get }         // buffer: the message above, or on FreeBSD and OpenBSD the
                                                     // combination of RECVDSTADDR and RECVIF
-mutating func appendIPv4SourceAddress(_ address: SocketAddress.IPv4.Address, interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0))
+mutating func appendIPv4SourceAddress(_ address: SocketAddress.IPv4.Address, interfaceIndex: NetworkInterface? = nil)
     // in_pktinfo (ipi_spec_dst, ipi_ifindex) on Darwin and Linux; in_pktinfo (ipi_addr, ipi_ifindex) on Windows;
-    // IP_SENDSRCADDR on FreeBSD and OpenBSD, where interfaceIndex.rawValue must be 0 (precondition)
+    // IP_SENDSRCADDR on FreeBSD and OpenBSD, where interfaceIndex must be nil (precondition)
 
 // IPv6 packet info (in6_pktinfo, the same layout everywhere)
-struct IPv6PacketInfo: Hashable, Sendable {
+@frozen struct IPv6PacketInfo: Hashable, Sendable {
   var address: SocketAddress.IPv6.Address            // ipi6_addr: destination received, source to send
   var interfaceIndex: NetworkInterface               // ipi6_ifindex (6.8)
   public init(address: SocketAddress.IPv6.Address, interfaceIndex: NetworkInterface)
@@ -1653,7 +1657,7 @@ Behavior (verified unless marked):
   - Why not cache: the pointer belongs to the socket's provider and is called "directly without passing through the Ws2_32.dll" (Provider-Specific Extension Mechanism). quinn-udp's once-per-process pointer, looked up on an `AF_INET` helper socket, crashed Firefox in a startup loop with the `SC2WSP.dll` layered provider installed (Mozilla bug 2068899; fixed by quinn commit `5c138a84`, "resolve WSARecvMsg per socket", in quinn-udp 0.6.2). Per (family, type, protocol), as .NET does, is unsound for adopted sockets and needs a `getsockopt` per call to learn the key. Per socket needs storage `SocketDescriptor` doesn't have, and a handle-keyed table breaks on handle reuse.
   - Who does what (verified in source): swift-nio per call (`BSDSocketAPIWindows.swift:168-173, 310-337`); quinn-udp per socket since 0.6.2; .NET per triple (`DynamicWinsockMethods.cs`); Go (`loadWSASendRecvMsg`, `connectExFunc`), msquic (`datapath_winuser.c:404`) and CPython (`overlapped.c:192`) per process on an `AF_INET` helper socket.
   - Cost of the per-call `WSAIoctl`: unmeasured. Full research: project doc `claude/sockets-wsarecvmsg-cache-research.md`.
-- **Flags in.** `WSARecvMsg` takes its input flags in `WSAMSG.dwFlags`, not as a parameter. The only one is `MSG_PEEK`, which is "valid only for non-overlapped sockets" (`nc-mswsock-lpfn_wsarecvmsg.md:218-230`). System's sockets are overlapped (§8), but a call with `lpOverlapped` and `lpCompletionRoutine` both `NULL` "is treated as a non-overlapped socket" (same page, remarks). So `peek` should work. Unverified on a running system.
+- **Flags in.** `WSARecvMsg` takes its input flags in `WSAMSG.dwFlags`, not as a parameter. The only one is `MSG_PEEK`, which is "valid only for non-overlapped sockets" (`nc-mswsock-lpfn_wsarecvmsg.md:218-230`). System's sockets are overlapped (§8), but a call with `lpOverlapped` and `lpCompletionRoutine` both `NULL` "is treated as a non-overlapped socket" (same page, remarks). So `peek` should work. Unverified on a running system. **Kept (Settled 2026-12-09, Michael)**, with a note in the pitch that it needs testing on Windows; more research or a Windows run is still wanted. Alternatives: keep the TODO until tested; throw `.notSupportedOnSocket` for `peek` on Windows.
 - **Truncation is an error on Windows.** If the datagram or the control data is truncated, the call fails with `WSAEMSGSIZE`, and "it is up to the application to determine what was truncated by checking for MSG_TRUNC and/or MSG_CTRUNC" (`ns-ws2def-wsamsg.md:175-176`).
   - `receiveMessage` turns `WSAEMSGSIZE` into a normal `ReceivedMessage` whose flags include `.dataTruncated` and/or `.controlTruncated`, matching Unix and §2's note. That makes these the only Windows calls where `WSAEMSGSIZE` is not thrown.
   - Unverified: whether `lpdwNumberOfBytesRecvd` is set when the call fails with `WSAEMSGSIZE`. If it isn't (Proposed): on Windows only, zero-fill the span's free capacity before the call, so advancing by the full length never exposes uninitialized memory and the datagram is kept. Alternatives considered: throwing `.messageTooLong`, as `receive` does (lost: drops the datagram); advancing by the full length without zero-filling (lost: marks bytes initialized that Winsock may not have written).
@@ -1787,18 +1791,18 @@ Known constants not included: `MSG_DONTWAIT`, `MSG_ERRQUEUE`, `MSG_ZEROCOPY`, `M
 | `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages`, `ReceivedMessage` | Y | Y | Y | Y | Y | Y | Y |
 | `sendMessages`, `receiveMessages`, `CInterop.MMsgHdr` | -- | Y | Y | Y | Y | Y | -- |
 | rights (typed) | Y | Y | Y | Y | Y | Y | -- |
-| `ipv4PacketInfo` (message) | Y | Y | Y | Y | -- | -- | Y |
-| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | Y | -- | -- | -- | Y | Y | -- |
+| `ipv4PacketInfo` (message) | Y | Y | Y | Y | Y | Y | Y |
+| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | Y | Y | Y | Y | Y | Y | Y |
 | `ipv4PacketInfo` (buffer), `appendIPv4SourceAddress` | Y | Y | Y | Y | Y | Y | Y |
 | `ipv6PacketInfo`, `appendIPv6PacketInfo` | Y | Y | Y | Y | Y | Y | Y |
-| `typeOfService` | Y | Y | Y | Y | Y | -- | Y |
+| `typeOfService` | Y | Y | Y | Y | Y | Y | Y |
 | `appendTypeOfService` | Y | Y | Y | Y | Y | -- | -- |
 | `trafficClass` | Y | Y | Y | Y | Y | Y | Y |
 | `appendTrafficClass` | Y | Y | Y | Y | Y | Y | -- |
 | `explicitCongestionNotification`, `appendExplicitCongestionNotification` | Y | Y | Y | Y | Y | IPv6 only | Y (enabled by the 12.10 addition `IP_RECVECN`/`IPV6_RECVECN`) |
 | `rawTimestamp` | Y | Y | Y | Y | Y | Y | -- |
 | `appendUDPSegmentSize` | -- | Y | Y | Y | -- | -- | -- |
-| `udpReceivedSegmentSize` | -- | Y | Y | Y | -- | -- | Y (enabled by `UDP_RECV_MAX_COALESCED_SIZE`, a known constant not included in §3: via §9's raw form) |
+| `udpReceivedSegmentSize` | Y | Y | Y | Y | Y | Y | Y (enabled by `UDP_RECV_MAX_COALESCED_SIZE`, a known constant not included in §3: via §9's raw form) |
 
 ### 12.12 Errors (extends Appendix B)
 

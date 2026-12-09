@@ -1,13 +1,11 @@
 # Socket Messages for Swift System
 
 * Proposal: [SYS-0022](0022-socket-messages.md)
-* Author: [Michael Ilseman](https://github.com/milseman)
+* Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey), [Jonathan Flat](https://github.com/jrflat)
 * Review Manager: TBD
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
-
-> TODO (header): co-authors, if any.
 
 #### Revision history
 
@@ -173,17 +171,6 @@ extension NIOExplicitCongestionNotificationState {
 ```
 
 With this proposal, the typed decoders do the per-platform work. `explicitCongestionNotification` reads the TOS byte, the traffic class or Windows' ECN message, whichever the platform delivers. `ipv4PacketInfo` on the collection also combines the destination-address and interface messages that FreeBSD and OpenBSD deliver instead of `in_pktinfo`. The receive side's use of the `IPTOS_ECN_*` constants, `_readCInt` and the `#if os(Linux)` for UDP GRO go away; `udpReceivedSegmentSize` is `nil` where the platform has no such message. NIO's own `SocketAddress` shadows System's inside NIO, hence the module name. NIO keeps its own `recvmsg` and `recvmmsg` headers, so where it builds `UnsafeControlMessageCollection(messageHeader:)` today it builds `SocketDescriptor.UnsafeAncillaryMessages` over the same header.
-
-### More candidates
-
-> TODO (prose): pick from these if a section needs another example.
-> - swift-nio sends the TOS byte as a 4-byte `int` ([`ControlMessage.swift:394-400`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/ControlMessage.swift#L394-L400)); FreeBSD accepts only one byte there, and `appendTypeOfService(_:)` picks the width per platform.
-> - swift-nio wraps the `CMSG_*` macros in C on every platform, because Swift doesn't import function-like macros: [`CNIODarwin.h:57-62`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIODarwin/include/CNIODarwin.h#L57-L62), [`CNIOLinux.h:124-129`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L124-L129), [`CNIOOpenBSD.h:74-79`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOOpenBSD/include/CNIOOpenBSD.h#L74-L79), [`CNIOWindows.h:100-107`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOWindows/include/CNIOWindows.h#L100-L107).
-> - swift-nio declares its own `mmsghdr`, `sendmmsg`/`recvmmsg` ([`CNIOLinux.h:81-99`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L81-L99), [`106-107`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L106-L107)) and `in6_pktinfo` ([`:101-104`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIOLinux/include/CNIOLinux.h#L101-L104)), because glibc hides them behind `__USE_GNU`.
-> - swift-nio compiles its Darwin shim in RFC 3542 mode (the `__APPLE_USE_RFC_3542` define in [`Package.swift:186`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Package.swift#L186)) to get Darwin's IPv6 packet-info values ([`shim.c:91-92`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/CNIODarwin/shim.c#L91-L92)).
-> - On Windows, swift-nio looks up `WSARecvMsg` and `WSASendMsg` through `WSAIoctl` on every call, with a TODO to cache them ([`BSDSocketAPIWindows.swift:168-173`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L168-L173), [`310-337`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L310-L337), [`367-398`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L367-L398)); System keeps the per-call `WSARecvMsg` lookup (see **Looking up `WSARecvMsg`**) and calls the exported `WSASendMsg` directly.
-> - Descriptor passing (`SCM_RIGHTS`): privilege separation (a privileged process opens a file and passes it to a worker) and zero-downtime restarts (passing listening sockets to a new process).
-> - The descriptor-leak story: on Darwin, a plain `recv` on a Unix-domain socket whose peer sent descriptors installs and leaks them; `receiveMessage` with a reserved ancillary buffer is the fix.
 
 ## Proposed solution
 
@@ -743,6 +730,7 @@ extension SocketDescriptor.AncillaryMessageBuffer.Message {
 
 extension SocketDescriptor {
   /// IPv4 packet information.
+  @frozen
   public struct IPv4PacketInfo: Hashable, Sendable {
     /// The packet's destination address (`ipi_addr`).
     public var destination: SocketAddress.IPv4.Address
@@ -759,6 +747,7 @@ extension SocketDescriptor {
   }
 
   /// IPv6 packet information (`in6_pktinfo`).
+  @frozen
   public struct IPv6PacketInfo: Hashable, Sendable {
     /// The destination when received, the source when sent (`ipi6_addr`).
     public var address: SocketAddress.IPv6.Address
@@ -791,29 +780,27 @@ extension SocketDescriptor {
 }
 
 // Decoders. Each returns nil when the message is a different type or the
-// wrong size. The same decoders, except `descriptors`, exist on
-// UnsafeAncillaryMessages.Message.
+// wrong size, or where the platform never delivers it. Every decoder except
+// `rawTimestamp` exists on every platform. The same decoders, except
+// `descriptors`, exist on UnsafeAncillaryMessages.Message.
 extension SocketDescriptor.AncillaryMessageBuffer.Message {
-  #if SYSTEM_PACKAGE_DARWIN || os(Linux) || os(Android) || os(Windows)
   /// The IPv4 packet information in this message.
+  ///
+  /// FreeBSD and OpenBSD deliver two messages instead; use the collection's
+  /// `ipv4PacketInfo` there.
   public var ipv4PacketInfo: SocketDescriptor.IPv4PacketInfo? { get }
-  #endif
 
-  #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD) || os(OpenBSD)
   /// The received IPv4 destination address in this message.
   public var ipv4ReceivedDestinationAddress: SocketAddress.IPv4.Address? { get }
 
   /// The interface index in this message (`sockaddr_dl.sdl_index`).
   public var ipv4ReceivedInterfaceIndex: NetworkInterface? { get }
-  #endif
 
   /// The IPv6 packet information in this message.
   public var ipv6PacketInfo: SocketDescriptor.IPv6PacketInfo? { get }
 
-  #if !os(OpenBSD)
   /// The received IPv4 type-of-service byte.
   public var typeOfService: UInt8? { get }
-  #endif
 
   /// The received IPv6 traffic class.
   public var trafficClass: UInt8? { get }
@@ -828,10 +815,8 @@ extension SocketDescriptor.AncillaryMessageBuffer.Message {
   public var rawTimestamp: timespec? { get }
   #endif
 
-  #if os(Linux) || os(Android) || os(Windows)
   /// The segment size of a coalesced UDP receive.
   public var udpReceivedSegmentSize: Int? { get }
-  #endif
 }
 
 // Buffer-level searches. The same search exists on UnsafeAncillaryMessages.
@@ -843,12 +828,13 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 
 // Appends. The same appends exist on UnsafeMutableAncillaryMessages.
 extension SocketDescriptor.AncillaryMessageBuffer {
-  /// Appends the IPv4 source address (and interface) to send from.
+  /// Appends the IPv4 source address to send from, and optionally the interface.
   ///
-  /// On FreeBSD and OpenBSD, `interfaceIndex.rawValue` must be 0.
+  /// With `interfaceIndex` `nil`, the system chooses the interface. On FreeBSD
+  /// and OpenBSD, which take no interface, it must be `nil`.
   public mutating func appendIPv4SourceAddress(
     _ address: SocketAddress.IPv4.Address,
-    interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)
+    interfaceIndex: NetworkInterface? = nil
   )
 
   /// Appends IPv6 packet information.
@@ -879,6 +865,10 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 ```
 
 Both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do. `ExplicitCongestionNotification` covers IPv4 and IPv6 alike.
+
+Message types and appends exist only where the platform has the message, but the decoders exist everywhere. A decoder only reads, and `nil` is a true answer where the platform never delivers its message, so a cross-platform receive loop like swift-nio's needs no `#if`. `rawTimestamp` is the exception: Windows does deliver a receive timestamp, as a counter this decoder doesn't read (see **Future directions**), so a decoder that always returned `nil` there would mislead.
+
+`appendIPv4SourceAddress` takes `nil` for "the system chooses the interface", as [SYS-0023](0023-socket-options.md)'s multicast calls do, rather than the index 0 that [SYS-0020](0020-socket-addresses-and-resolution.md)'s `NetworkInterface` reserves for "none".
 
 ### Batches
 
@@ -1000,13 +990,13 @@ extension CInterop.MMsgHdr {
 #endif
 ```
 
-`MMsgHdr` is System's own struct, because the C library doesn't always export `struct mmsghdr`; its `msg_len` type differs per platform. The Swift-named members let callers that build headers by hand (swift-nio, under `MemberImportVisibility`) drop the C import; pointer-typed members are `@unsafe`. System doesn't redeclare `init()` on a C struct, which would be ambiguous in files that also import the C module.
+`MMsgHdr` is System's own struct, because the C library doesn't always export `struct mmsghdr`; its `msg_len` type differs per platform. The Swift-named members let callers that build headers by hand (swift-nio, under `MemberImportVisibility`) drop the C import; pointer-typed members are `@unsafe`.
 
 ### Related flags and options
 
 Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `MessageFlags.waitForOne` (`MSG_WAITFORONE`); `IPOption.receiveDestinationAddress` (`IP_RECVDSTADDR`), `.receiveInterface` (`IP_RECVIF`), `.receiveExplicitCongestionNotification` (`IP_RECVECN`, Windows); `IPv6Option.receiveExplicitCongestionNotification` (`IPV6_RECVECN`, Windows). The options that turn on received control messages are set with [SYS-0023](0023-socket-options.md)'s option calls.
 
-`SO_TIMESTAMPNS` isn't included; the `rawTimestamp` decoder still reads `SCM_TIMESTAMPNS` if a caller enables it through the raw option call.
+`SO_TIMESTAMPNS` isn't included; the `rawTimestamp` decoder still reads `SCM_TIMESTAMPNS` if a caller enables it through the raw option call. Likewise, Windows' `UDP_RECV_MAX_COALESCED_SIZE`, which turns on receive coalescing, isn't included; the `udpReceivedSegmentSize` decoder reads `UDP_COALESCED_INFO` once a caller sets it through the raw option call.
 
 ### Descriptions
 
@@ -1020,10 +1010,6 @@ Messages use these members of [SYS-0019](0019-socket-descriptor.md)'s types: `Me
 | `receiveMessage` | as `receive`; OpenBSD `EMSGSIZE` when passed descriptors don't fit | `WSAEOPNOTSUPP` (`MSG_PEEK` on a non-datagram socket), `WSAEINVAL` (not bound), `WSAECONNRESET`, `WSAENETRESET`, `WSAEWOULDBLOCK`, `WSAETIMEDOUT`; `WSAEMSGSIZE` becomes flags |
 | `sendMessages`, `receiveMessages` | as above, per message; an error after the first message ends the call short. Linux and OpenBSD `recvmmsg` keep it (except `EAGAIN`) as the socket's pending error; FreeBSD's `recvmmsg`, and every `sendmmsg`, drop it, and it recurs only if the next call hits it again | n/a |
 
-### Platform availability
-
-Per-platform availability is in the [Appendix](#platform-availability-1).
-
 ## Windows
 
 Windows shares the buffer and view types, using the `WSACMSGHDR` layout, and the packet info, ECN, TOS, traffic-class and coalesced UDP size decoders. `sendMessage` and `receiveMessage` work only on datagram and raw sockets, which is Microsoft's limit; vectored `send(buffers:)` and `receive(intoBuffers:)` work on any socket type. There's no descriptor passing and no batch call.
@@ -1032,7 +1018,7 @@ Ships:
 
 | API | Windows call | Notes |
 |---|---|---|
-| `sendMessage` (all forms) | `WSASendMsg`, linked directly | `SOCK_DGRAM` and `SOCK_RAW` only; flags limited to `doNotRoute` or `outOfBand` (Winsock also accepts `MSG_PARTIAL`, which is not included), others fail with `.notSupportedOnSocket` |
+| `sendMessage` (all forms) | `WSASendMsg`, linked directly | `SOCK_DGRAM` and `SOCK_RAW` only; flags limited to `doNotRoute` or `outOfBand`, others fail with `.notSupportedOnSocket` |
 | `receiveMessage` (all forms) | `WSARecvMsg`, through an extension pointer | `SOCK_DGRAM` and `SOCK_RAW` only; the only input flag is `peek` |
 | `send(buffers:)`, `receive(intoBuffers:)` | `WSASend`, `WSASendTo`, `WSARecv`, `WSARecvFrom` | any socket type |
 | `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages` | `WSACMSGHDR` layout | |
@@ -1053,8 +1039,8 @@ Facts:
 - Truncation is an error on Windows (`WSAEMSGSIZE`); `receiveMessage` turns it into a normal result whose flags include `.dataTruncated` and/or `.controlTruncated`, as on Unix. `receive(intoBuffers:)` keeps throwing.
 - `receiveMessage` looks up `WSARecvMsg` on every call, on the socket it reads, and keeps nothing; see **Looking up `WSARecvMsg`**.
 - Like every Winsock call, these run [SYS-0019](0019-socket-descriptor.md)'s once-per-process startup guard; on a socket System opened, it does nothing.
+- `peek` needs testing on Windows. Microsoft's `WSARecvMsg` page says `MSG_PEEK` is valid only for non-overlapped sockets, and System's sockets are overlapped; the same page treats a call without an overlapped structure, as System makes, as non-overlapped. Under that reading `peek` works, as it does for [SYS-0021](0021-socket-operations.md)'s `receive`, but it hasn't been run on Windows yet.
 
-> TODO: verify `peek` works with `WSARecvMsg` on System's overlapped sockets called without an overlapped structure.
 > TODO: verify that `WSARecvMsg` reports the byte count when it fails with `WSAEMSGSIZE`. If it doesn't, System zero-fills the span's free capacity before the call on Windows, so advancing by the full length never exposes uninitialized memory.
 
 ### Looking up `WSARecvMsg`
@@ -1086,7 +1072,7 @@ This proposal is additive and ABI-compatible with existing code. Its non-inlinab
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-Members exist only where the platform supports them (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`. Anyone receiving on Unix-domain sockets on Darwin should receive with `receiveMessage` and an ancillary buffer when the peer may pass descriptors (see the Appendix).
+Message types, appends, descriptor passing, batches and `rawTimestamp` exist only where the platform supports them (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`; the other decoders exist everywhere. Anyone receiving on Unix-domain sockets on Darwin should receive with `receiveMessage` and an ancillary buffer when the peer may pass descriptors (see the Appendix).
 
 ## Future directions
 
@@ -1111,8 +1097,7 @@ Members exist only where the platform supports them (see **Platform availability
 - **Stopping iteration at a truncated message.** Lost: on Darwin it would leak descriptors already installed.
 - **Throwing `WSAEMSGSIZE` from Windows `receiveMessage`.** Lost: it would differ from Unix and lose the truncated datagram.
 - **If Winsock reports no byte count on `WSAEMSGSIZE`: throwing `.messageTooLong`.** Lost to zero-filling first: throwing drops the datagram. Advancing by the full length without zero-filling would mark bytes initialized that Winsock may not have written.
-- **`descriptors` and `closeReceivedDescriptors()` on the unsafe view, documented as the caller's responsibility.** Lost: the view can't know whether `.peek` was passed, and closing what a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input on Darwin).
-- **`descriptors` on the view with a required `peeked:` argument.** Not now; it can be added later.
+- **`descriptors` and `closeReceivedDescriptors()` on the unsafe view, documented as the caller's responsibility.** Lost: the view can't know whether `.peek` was passed, and closing what a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input on Darwin). A `descriptors` with a required `peeked:` argument can be added later.
 - **One owning buffer per message for pooled send memory.** Lost to `UnsafeMutableAncillaryMessages`: swift-nio keeps up to 1024 control slots alive in one slab.
 - **Writing `CMsgHdr.type` and `.length` by hand in caller memory.** Lost: it gives up the typed appends' per-platform widths (swift-nio's 4-byte TOS is the one FreeBSD rejects).
 - **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import.
@@ -1127,6 +1112,8 @@ Members exist only where the platform supports them (see **Platform availability
 - **A fix-up helper for Darwin's descriptor leaks.** Lost: it needs `fcntl` (out of scope) and can't close the race.
 - **Reading DSCP with `getsockopt` in the ECN append.** Lost: a system call per send; DSCP 0 matches NIO.
 - **A nicer timestamp type than `timespec`, or the plain name `timestamp`.** Lost to `rawTimestamp`, which keeps the plain name free for a future clock type, as released `Stat` does by naming its `timespec` properties after C (`st_mtim`).
+- **Decoders only where the platform delivers their message, as message types and appends are.** Lost: a cross-platform receive loop would need `#if` around decoders that only read, as swift-nio's needs today around UDP GRO, and on a platform without the message `nil` is already the true answer.
+- **`interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)` in `appendIPv4SourceAddress`.** Lost: a magic value at every call site, which [SYS-0023](0023-socket-options.md)'s multicast calls also reject. `IPv6PacketInfo.interfaceIndex` keeps 0 for "the system chooses" when sending (RFC 3542, section 6.1), because the struct mirrors `in6_pktinfo`, which the kernel fills on receive.
 - **Typed credentials messages.** Deferred: Linux needs `SO_PASSCRED` and a hidden `ucred`, FreeBSD has two schemes, Darwin hides `cmsgcred`, OpenBSD has none; [SYS-0023](0023-socket-options.md)'s peer credentials cover the common need.
 - **`value(as:)` with only the `@unsafe` attribute.** Lost to `unsafeValue(as:)`, following the standard library's `RawSpan.unsafeLoad(as:)`.
 
@@ -1182,21 +1169,21 @@ Per member:
 | `AncillaryMessageBuffer`, `UnsafeAncillaryMessages`, `UnsafeMutableAncillaryMessages`, `ReceivedMessage` | yes | yes | yes | yes | yes | yes | yes |
 | `sendMessages`, `receiveMessages`, `CInterop.MMsgHdr` | no | yes | yes | yes | yes (11.0+) | yes (7.2+) | no |
 | `rights`, `append(descriptors:)`, `descriptors`, `closeReceivedDescriptors()` | yes | yes | yes | yes | yes | yes | no |
-| `ipv4PacketInfo` (message) | yes | yes | yes | yes | no | no | yes |
-| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | yes | no | no | no | yes | yes | no |
+| `ipv4PacketInfo` (message) | yes | yes | yes | yes | yes | yes | yes |
+| `ipv4ReceivedDestinationAddress`, `ipv4ReceivedInterfaceIndex` | yes | yes | yes | yes | yes | yes | yes |
 | `ipv4PacketInfo` (buffer), `appendIPv4SourceAddress` | yes | yes | yes | yes | yes | yes | yes |
 | `ipv6PacketInfo`, `appendIPv6PacketInfo` | yes | yes | yes | yes | yes | yes | yes |
-| `typeOfService` | yes | yes | yes | yes | yes | no | yes |
+| `typeOfService` | yes | yes | yes | yes | yes | yes | yes |
 | `appendTypeOfService` | yes | yes | yes | yes | yes | no | no |
 | `trafficClass` | yes | yes | yes | yes | yes | yes | yes |
 | `appendTrafficClass` | yes | yes | yes | yes | yes | yes | no |
 | `explicitCongestionNotification`, `appendExplicitCongestionNotification` | yes | yes | yes | yes | yes | IPv6 only | yes |
 | `rawTimestamp` | yes | yes | yes | yes | yes | yes | no |
 | `appendUDPSegmentSize` | no | yes | yes | yes | no | no | no |
-| `udpReceivedSegmentSize` | no | yes | yes | yes | no | no | yes |
+| `udpReceivedSegmentSize` | yes | yes | yes | yes | yes | yes | yes |
 | `MessageFlags.waitForOne` | no | yes | yes | yes | yes | yes | no |
 
-`AncillaryMessageType` members and their C constants:
+`AncillaryMessageType` members and their C constants, which also show where each decoder's message arrives:
 
 | Member | Level | Darwin | Linux, Android | FreeBSD | OpenBSD | Windows |
 |---|---|---|---|---|---|---|
@@ -1210,7 +1197,7 @@ Per member:
 | `ipv4SourceAddress` (send) | ip | no | no | `IP_SENDSRCADDR` | `IP_SENDSRCADDR` | no |
 | `ipv4ReceivedInterface` | ip | `IP_RECVIF` | no | `IP_RECVIF` | `IP_RECVIF` | no |
 | `ipv4ExplicitCongestionNotification` | ip | no | no | no | no | `IP_ECN` |
-| `ipv6PacketInfo` | ipv6 | 46 (RFC 3542 value) | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` |
+| `ipv6PacketInfo` | ipv6 | `IPV6_3542PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` | `IPV6_PKTINFO` |
 | `ipv6TrafficClass` | ipv6 | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` | `IPV6_TCLASS` |
 | `ipv6ExplicitCongestionNotification` | ipv6 | no | no | no | no | `IPV6_ECN` |
 | `udpSegmentSize` (send) | udp | no | `UDP_SEGMENT` | no | no | no |
