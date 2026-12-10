@@ -285,7 +285,7 @@ Unsafe forms:
 extension SocketDescriptor {
   /// Sends from several buffers, with an optional address and raw control bytes.
   ///
-  /// Passing more than `maximumBufferCount` (1024) buffers throws `.messageTooLong`.
+  /// Passing more than `maximumBufferCount` buffers throws `.messageTooLong`.
   ///
   /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
   /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
@@ -346,9 +346,8 @@ extension SocketDescriptor {
 
 ```swift
 extension SocketDescriptor {
-  /// The most buffers one vectored call accepts: `IOV_MAX` (1024) on every
-  /// Unix platform, and System's own limit (1024) on Windows. Passing more throws
-  /// `.messageTooLong`.
+  /// The most buffers one vectored call accepts: `IOV_MAX` on Unix, and
+  /// System's own limit on Windows. Passing more throws `.messageTooLong`.
   public static var maximumBufferCount: Int { get }
 }
 ```
@@ -635,7 +634,7 @@ extension SocketDescriptor {
 }
 ```
 
-The buffer's storage is aligned for `cmsghdr`. Each receive fills fresh storage, so copies of a buffer are unaffected, and `byteCount` never exceeds the capacity (it's 0 after an error). `==` compares `byteCount`, the bytes in `0..<byteCount` and whether the buffer was filled by a peek, not capacity. `isTruncated` is set only where the kernel keeps the full `cmsg_len` on a partial copy (Darwin and OpenBSD); Linux shortens `cmsg_len` and FreeBSD copies only whole messages, so the portable test is `.controlTruncated` on the `ReceivedMessage`.
+The buffer's storage is aligned for `cmsghdr`. Each receive fills fresh storage, so copies of a buffer are unaffected, and `byteCount` never exceeds the capacity (it's 0 after an error). `==` compares `byteCount`, the bytes in `0..<byteCount` and whether the buffer was filled by a peek, not capacity.
 
 ### `UnsafeAncillaryMessages`
 
@@ -1041,7 +1040,7 @@ Facts:
 - Like every Winsock call, these run [SYS-0019](0019-socket-descriptor.md)'s once-per-process startup guard; on a socket System opened, it does nothing.
 - `peek` needs testing on Windows. Microsoft's `WSARecvMsg` page says `MSG_PEEK` is valid only for non-overlapped sockets, and System's sockets are overlapped; the same page treats a call without an overlapped structure, as System makes, as non-overlapped. Under that reading `peek` works, as it does for [SYS-0021](0021-socket-operations.md)'s `receive`, but it hasn't been run on Windows yet.
 
-> TODO: verify that `WSARecvMsg` reports the byte count when it fails with `WSAEMSGSIZE`. If it doesn't, System zero-fills the span's free capacity before the call on Windows, so advancing by the full length never exposes uninitialized memory.
+- On `WSAEMSGSIZE`, `receiveMessage` advances the span by the byte count Winsock reports. System sets the count to 0 before the call, so if Winsock leaves it unset the span doesn't advance and no uninitialized memory is exposed; the flags still say what was truncated. `WSARecv` and `WSARecvFrom` report the truncated count, but `WSARecvMsg` hasn't been run on Windows yet.
 
 ### Looking up `WSARecvMsg`
 
@@ -1096,13 +1095,13 @@ Message types, appends, descriptor passing, batches and `rawTimestamp` exist onl
 - **Calling the C `CMSG_*` macros.** Lost: Swift doesn't import them, and they disagree at the edges across libcs.
 - **Stopping iteration at a truncated message.** Lost: on Darwin it would leak descriptors already installed.
 - **Throwing `WSAEMSGSIZE` from Windows `receiveMessage`.** Lost: it would differ from Unix and lose the truncated datagram.
-- **If Winsock reports no byte count on `WSAEMSGSIZE`: throwing `.messageTooLong`.** Lost to zero-filling first: throwing drops the datagram. Advancing by the full length without zero-filling would mark bytes initialized that Winsock may not have written.
+- **If Winsock reports no byte count on `WSAEMSGSIZE`: throwing `.messageTooLong`.** Lost: it drops the datagram, and a count that starts at 0 is already safe.
+- **Zero-filling the span's free capacity before a Windows receive, and advancing by all of it.** Lost: when only the control data is truncated, the datagram fit, and the span would claim bytes that weren't received.
 - **`descriptors` and `closeReceivedDescriptors()` on the unsafe view, documented as the caller's responsibility.** Lost: the view can't know whether `.peek` was passed, and closing what a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input on Darwin). A `descriptors` with a required `peeked:` argument can be added later.
 - **One owning buffer per message for pooled send memory.** Lost to `UnsafeMutableAncillaryMessages`: swift-nio keeps up to 1024 control slots alive in one slab.
 - **Writing `CMsgHdr.type` and `.length` by hand in caller memory.** Lost: it gives up the typed appends' per-platform widths (swift-nio's 4-byte TOS is the one FreeBSD rejects).
 - **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import.
 - **An `init()` on the C structs.** Lost: it would be ambiguous beside the C module's own in files that import both.
-- **`isTruncated` as the portable truncation test.** Lost: Linux and FreeBSD never set it; `.controlTruncated` is the portable test.
 - **Emulating batches on Darwin and Windows.** Lost: emulation hides the per-message system call the batch exists to avoid; Darwin's own batch calls are private.
 - **A timeout parameter on `receiveMessages`.** Lost: on Linux and OpenBSD, `recvmmsg` can't bound the wait for the first datagram.
 - **Safe span forms of vectored I/O.** Lost: `RawSpan` can't be an array element.
@@ -1203,16 +1202,7 @@ Per member:
 | `udpSegmentSize` (send) | udp | no | `UDP_SEGMENT` | no | no | no |
 | `udpReceivedSegmentSize` | udp | no | `UDP_GRO` | no | no | `UDP_COALESCED_INFO` |
 
-Batch mechanisms:
-
-| Platform | Mechanism |
-|---|---|
-| Linux, Android | system calls; `sendmmsg` clamps the count to 1024, `recvmmsg` doesn't; bionic has them at every supported API level |
-| musl | on 64-bit, `sendmmsg` loops over `sendmsg` and clamps to `IOV_MAX`; otherwise the system call |
-| FreeBSD 11.0+ | a libc loop over `sendmsg`/`recvmsg`; `msg_len` is `ssize_t` |
-| OpenBSD 7.2+ | system calls |
-| Darwin | unavailable: `sendmsg_x`/`recvmsg_x` are declared only in a private header |
-| Windows | unavailable: no such call |
+On FreeBSD, and for `sendMessages` on 64-bit musl, the C library implements the batch as a loop over `sendmsg`/`recvmsg`, so a batch saves no system calls there; on Linux, Android and OpenBSD each batch is one system call.
 
 ### Descriptor footguns
 

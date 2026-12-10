@@ -1106,7 +1106,7 @@ These are get and set pairs, and they have to be methods, because properties can
 | `receiveTimeout`, `sendTimeout` | `Duration?` (`nil`: no timeout) | `timeval` on Unix (`_NEW` layout on 32-bit Linux); `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways. Setting zero or a negative value is a precondition failure. Positive values round up to the platform unit and clamp to its maximum. On Windows, a timed-out receive leaves the connection indeterminate, and it should be closed |
 | `linger` | `Duration?` | `SO_LINGER_SEC` on Darwin, because `SO_LINGER` counts ticks; Windows `linger` has `u_short` fields (65535 s at most). Values: see "Linger" below |
 | `pendingError()` (a method) | `SocketError?` | `SO_ERROR`; 0 is `nil`. Reading it clears it, so it is a method, not a property |
-| `peerCredentials` | `PeerCredentials` | `SO_PEERCRED`: Linux `ucred` is pid, uid, gid; OpenBSD `sockpeercred` is uid, gid, pid. Darwin and FreeBSD use `LOCAL_PEERCRED` (`xucred`, a different layout on each), and Darwin adds `LOCAL_PEEREPID` for the pid |
+| `peerCredentials` | `PeerCredentials`, a view of the platform's struct; `PeerCredentials?` on Darwin and FreeBSD | Per platform, not unified: `SO_PEERCRED` on Linux, Android (`ucred`: pid, uid, gid) and OpenBSD (`sockpeercred`: uid, gid, pid); `LOCAL_PEERCRED` on Darwin and FreeBSD (`xucred`, a different layout on each; FreeBSD's has `cr_pid`). Darwin's pid is separate calls, `peerProcessID()` and `peerEffectiveProcessID()`. See "Peer credentials" below |
 | multicast join and leave, IPv4 and IPv6 | P2 host types plus a `NetworkInterface?` (6.8), or an IPv4 interface address | see "Multicast" below |
 | multicast interface, TTL/hops, loop | P2 host types or `NetworkInterface`; `Int`; `Bool` | OpenBSD takes a 1-byte TTL and loop; Windows takes a `DWORD` |
 
@@ -1126,7 +1126,10 @@ func setSendTimeout(_ timeout: Duration?) throws(SocketError)
 func linger() throws(SocketError) -> Duration?                 // Settled
 func setLinger(_ duration: Duration?) throws(SocketError)     // Settled
 func pendingError() throws(SocketError) -> SocketError?
-func peerCredentials() throws(SocketError) -> PeerCredentials          // Unix only
+func peerCredentials() throws(SocketError) -> PeerCredentials          // Linux, Android, OpenBSD (SO_PEERCRED)
+func peerCredentials() throws(SocketError) -> PeerCredentials?         // Darwin, FreeBSD (LOCAL_PEERCRED); nil: not a whole xucred
+func peerProcessID() throws(SocketError) -> ProcessID                  // Darwin (LOCAL_PEERPID): most recent user, read at the call
+func peerEffectiveProcessID() throws(SocketError) -> ProcessID         // Darwin (LOCAL_PEEREPID)
 
 // Multicast (Settled). nil interface: the system chooses.
 func joinMulticastGroup(_ group: SocketAddress.IPv4.Address,
@@ -1157,20 +1160,19 @@ func setIPv4MulticastLoop(_ enabled: Bool) throws(SocketError)
 func ipv6MulticastLoop() throws(SocketError) -> Bool                               // IPV6_MULTICAST_LOOP
 func setIPv6MulticastLoop(_ enabled: Bool) throws(SocketError)
 
-// Peer credentials (Unix). Nested in SocketDescriptor.
-@frozen struct PeerCredentials: Sendable, Hashable {
-  var userID: UserID                      // released System's type (Stat)
-  var groupID: GroupID                    // released System's type (Stat); Darwin and FreeBSD: the first of cr_groups
-  var processID: CInterop.ProcessID?      // Linux and OpenBSD from SO_PEERCRED, Darwin from LOCAL_PEEREPID,
-                                          // FreeBSD from xucred's cr_pid; nil when the system reports none
-  public init(userID: UserID, groupID: GroupID, processID: CInterop.ProcessID? = nil)
-      // public memberwise initializer, as for ResolvedAddress (Proposed; compile check: the
-      // implicit one is internal, so tests and mocks outside System couldn't build a value)
+// Peer credentials (Unix). Nested in SocketDescriptor. A view of the platform's struct, as Stat is.
+@frozen struct PeerCredentials: RawRepresentable, Sendable {
+  var rawValue: CInterop.PeerCredentials  // ucred (Linux, Android), sockpeercred (OpenBSD), xucred (Darwin, FreeBSD)
+  init(rawValue: CInterop.PeerCredentials)
+  var userID: UserID { get }              // uid; Darwin, FreeBSD: cr_uid
+  var groupID: GroupID { get }            // gid; Darwin, FreeBSD: cr_groups[0]
+  var processID: ProcessID { get }        // Linux, Android, OpenBSD, FreeBSD (cr_pid) only: recorded at connect
+  var groups: [GroupID] { get }           // Darwin, FreeBSD only: cr_groups[0..<cr_ngroups]
 }
 
 extension CInterop {
   public typealias Linger = linger        // Windows: LINGER (u_short fields). Proposed; see above
-  public typealias ProcessID = pid_t      // Unix only. Proposed; see "Peer credentials" below
+  public typealias PeerCredentials = ucred  // Linux, Android; OpenBSD sockpeercred; Darwin, FreeBSD xucred
 }
 ```
 
@@ -1204,12 +1206,15 @@ Alternatives considered:
 - One join mechanism everywhere. `ip_mreqn` everywhere: Darwin drops the index. `MCAST_JOIN_GROUP` everywhere: OpenBSD has none, and Windows doesn't document client support.
 - `interface: NetworkInterface = NetworkInterface(rawValue: 0)`, or a static `NetworkInterface.unspecified`. Lost: the first puts a magic value at every call site; the second adds a constant whose 0 contradicts §6.8's "none".
 
-**Peer credentials (Proposed):**
-- `processID` is `CInterop.ProcessID?`, a new alias for `pid_t` (System had none), so it is typed like `UserID` and `GroupID`.
-- It is `nil` when the system reports no pid: Linux reports 0 for a peer whose process the caller's pid namespace can't see (`pid_vnr`), and on Darwin the pid is a second `getsockopt` (`LOCAL_PEEREPID`) that can fail on its own.
-- Darwin reports the effective pid (`LOCAL_PEEREPID`), which differs from `LOCAL_PEERPID` for a socket handed over on another process's behalf. The doc names it. grpc-swift's transport reads `LOCAL_PEEREPID`.
+**Peer credentials (Settled 2026-12-10: per platform, not unified; the short-reply rule is open):**
+- Michael: System is below the standard library, so it exposes what each kernel records rather than a unified abstraction that would leak.
+- What each kernel records: Linux, Android, OpenBSD record uid, gid and pid at connect (Linux: a listener reports its own credentials; -1 when none; pid 0 for a peer outside the caller's pid namespace). FreeBSD records those plus the group list (`xucred`, `cr_pid`). Darwin records uid and the group list (`xucred`, no pid); its `LOCAL_PEERPID`/`LOCAL_PEEREPID` report the peer socket's most recent user (`last_pid`, updated as processes use the socket; `e_pid` if delegated), read at the call and failing with `ENOTCONN` once the peer is gone.
+- `PeerCredentials` is `Stat`-shaped: `rawValue: CInterop.PeerCredentials`, Swift-named `userID` and `groupID` everywhere, `processID` only where recorded at connect, `groups` only where the struct has a list. Darwin's pid is separate calls with their own names. Nothing is reinterpreted: Linux's -1 and pid 0 pass through.
+- `ProcessID` is proposed in SYS-0024 (`Proposals/0024-process-id.md`, number tentative; implementation draft in `system-next/pitch-process-id`); SYS-0023 no longer adds `CInterop.ProcessID`.
+- Open (pitch "Open question"): Darwin and FreeBSD `SOL_LOCAL` is 0 = `IPPROTO_IP` and `LOCAL_PEERCRED` is 1 = `IP_OPTIONS`, so an IPv4 socket gets a 0-byte success. Draft: `PeerCredentials?` on those two platforms, `nil` for a reply that isn't a whole `xucred` (too short, another `cr_version`, or `cr_ngroups` < 1).
+- Future directions: Linux `SO_PEERGROUPS`, `SO_PEERPIDFD` (an owned pidfd); Darwin `LOCAL_PEERTOKEN`; Windows `SIO_AF_UNIX_GETPEERPID` (pid only; SDK `afunix.h`, no Microsoft Learn page).
 
-Alternatives considered: a raw `Int32?` (lost: untyped beside `UserID` and `GroupID`); a non-optional pid (lost: Linux's 0 isn't a pid); throwing when Darwin's second call fails (lost: the user and group are still valid); `LOCAL_PEERPID` (lost: grpc-swift reads the effective pid).
+Alternatives considered (pitch "Peer credentials" subsection): one unified call with System's own family, type and connection checks (lost: errors the Linux kernel doesn't report, rejects sockets the kernels accept, up to three more system calls, and the pid still differs on Darwin); `PeerCredentials?` with `nil` for every "no credentials" (lost: which sockets give `nil` or throw still differs, and Linux's answer is reinterpreted); an optional `processID` everywhere (lost: hides that Darwin's is live); throwing, trapping or zero-filling on a short reply; the bytes form only; deferring. Evidence: project doc `claude/sockets-0023-open-items-research.md`.
 
 ## 11. Non-blocking [P3, layer 2] (Settled)
 
@@ -1660,7 +1665,7 @@ Behavior (verified unless marked):
 - **Flags in.** `WSARecvMsg` takes its input flags in `WSAMSG.dwFlags`, not as a parameter. The only one is `MSG_PEEK`, which is "valid only for non-overlapped sockets" (`nc-mswsock-lpfn_wsarecvmsg.md:218-230`). System's sockets are overlapped (§8), but a call with `lpOverlapped` and `lpCompletionRoutine` both `NULL` "is treated as a non-overlapped socket" (same page, remarks). So `peek` should work. Unverified on a running system. **Kept (Settled 2026-12-09, Michael)**, with a note in the pitch that it needs testing on Windows; more research or a Windows run is still wanted. Alternatives: keep the TODO until tested; throw `.notSupportedOnSocket` for `peek` on Windows.
 - **Truncation is an error on Windows.** If the datagram or the control data is truncated, the call fails with `WSAEMSGSIZE`, and "it is up to the application to determine what was truncated by checking for MSG_TRUNC and/or MSG_CTRUNC" (`ns-ws2def-wsamsg.md:175-176`).
   - `receiveMessage` turns `WSAEMSGSIZE` into a normal `ReceivedMessage` whose flags include `.dataTruncated` and/or `.controlTruncated`, matching Unix and §2's note. That makes these the only Windows calls where `WSAEMSGSIZE` is not thrown.
-  - Unverified: whether `lpdwNumberOfBytesRecvd` is set when the call fails with `WSAEMSGSIZE`. If it isn't (Proposed): on Windows only, zero-fill the span's free capacity before the call, so advancing by the full length never exposes uninitialized memory and the datagram is kept. Alternatives considered: throwing `.messageTooLong`, as `receive` does (lost: drops the datagram); advancing by the full length without zero-filling (lost: marks bytes initialized that Winsock may not have written).
+  - Unverified: whether `lpdwNumberOfBytesRecvd` is set when the call fails with `WSAEMSGSIZE`. Design (Proposed 2026-12-09): System sets the count to 0 before the call and advances by what Winsock reports (at most the free capacity), which is memory-safe whether or not it's set. Evidence it is set: socket2's Windows CI asserts the truncated count from `WSARecv`/`WSARecvFrom` (`recv_vectored_truncated`, `recv_from_vectored_truncated`); .NET's synchronous `ReceiveMessageFrom` returns `WSARecvMsg`'s count on `MessageSize` (`Socket.cs`), untested on Windows. Alternatives considered: throwing `.messageTooLong`, as `receive` does (lost: drops the datagram); zero-filling the free capacity and advancing by all of it (lost: wrong length when only control data is truncated).
   - `receive(intoBuffers:)` (`WSARecv`) keeps throwing, as `receive` does (Appendix B).
 - **`WSAMSG` doc vs header.** The WSAMSG page shows `UINT cmsg_len` (`ns-ws2def-wsamsg.md:199`), but the header and metadata use `SIZE_T`. The layout follows the header.
 - **Startup:** like every Winsock call, these run §5's once-guard first. On a socket System opened, Winsock is already started, so it does nothing.

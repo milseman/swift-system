@@ -82,89 +82,7 @@ public func setReadTimeout(value: UInt = 0) throws {
 
 ### Peer credentials
 
-grpc-swift-nio-transport reads the peer credentials of a Unix-domain socket with a different option and struct on each platform: `LOCAL_PEEREPID` plus `LOCAL_PEERCRED` (`xucred`) on Darwin, `SO_PEERCRED` (`ucred`) wherever it imports Glibc or Musl, and nothing elsewhere, plus checks for "no credentials", which each platform reports differently.
-
-[grpc-swift-nio-transport's `unixDomainSocketPeerCredentials()`](https://github.com/grpc/grpc-swift-nio-transport/blob/ab9fd93b1352f0cb720573ac03acf3ba997df017/Sources/GRPCNIOTransportHTTP2Posix/Channel%2BUnixDomainSocketCredentials.swift#L30-L91):
-
-```swift
-  /// Reads kernel-validated peer credentials from this channel's underlying socket.
-  ///
-  /// Returns `nil` when UDS peer credentials aren't available.
-  internal func unixDomainSocketPeerCredentials() async -> UnixDomainSocketCredentials? {
-    // `SO_PEERCRED` and `LOCAL_PEERCRED` don't fail for other socket types: Linux reports a zero
-    // process ID with `(uid_t)-1`, and Darwin succeeds without writing anything.
-    guard case .unixDomainSocket? = self.localAddress else { return nil }
-    guard let provider = self as? any SocketOptionProvider else { return nil }
-
-    #if canImport(Darwin)
-    do {
-      // Darwin reports the peer's effective PID and its credentials through two separate options.
-      let peerProcessID: pid_t = try await provider.unsafeGetSocketOption(
-        level: SocketOptionLevel(SOL_LOCAL),
-        name: SocketOptionName(LOCAL_PEEREPID)
-      ).get()
-      let credentials: xucred = try await provider.unsafeGetSocketOption(
-        level: SocketOptionLevel(SOL_LOCAL),
-        name: SocketOptionName(LOCAL_PEERCRED)
-      ).get()
-
-      // `cr_groups` is only laid out as this version of `xucred` describes if the versions match,
-      // and only its first `cr_ngroups` entries are populated. The kernel puts the effective group
-      // first, so bail out rather than report an unset group. A zeroed `xucred` matches the version
-      // too, since `XUCRED_VERSION` is zero and NIO zeroes the buffer before the read, so
-      // `cr_ngroups` is what rejects it.
-      guard credentials.cr_version == UInt32(XUCRED_VERSION), credentials.cr_ngroups > 0 else {
-        return nil
-      }
-
-      return UnixDomainSocketCredentials(
-        processID: UnixDomainSocketCredentials.ProcessID(rawValue: peerProcessID),
-        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.cr_uid),
-        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.cr_groups.0)
-      )
-    } catch {
-      return nil
-    }
-    #elseif canImport(Glibc) || canImport(Musl)
-    do {
-      let credentials: ucred = try await provider.unsafeGetSocketOption(
-        level: SocketOptionLevel(SOL_SOCKET),
-        name: SocketOptionName(SO_PEERCRED)
-      ).get()
-
-      // The kernel reports `(uid_t)-1` when it recorded no credentials. The process ID doesn't say
-      // the same thing: `pid_vnr` reports zero for a peer this process' PID namespace can't number,
-      // whose user and group are still valid.
-      guard credentials.uid != UInt32.max, credentials.gid != UInt32.max else { return nil }
-
-      return UnixDomainSocketCredentials(
-        processID: UnixDomainSocketCredentials.ProcessID(rawValue: credentials.pid),
-        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.uid),
-        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.gid)
-      )
-    } catch {
-      return nil
-    }
-    #else
-    return nil
-    #endif
-  }
-```
-
-With this proposal, given the channel's socket:
-
-```swift
-guard let credentials = try? socket.peerCredentials() else { return nil }
-return UnixDomainSocketCredentials(
-    processID: credentials.processID.map { UnixDomainSocketCredentials.ProcessID(rawValue: $0) },
-    userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.userID.rawValue),
-    groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.groupID.rawValue)
-)
-```
-
-`peerCredentials()` is one call on Darwin, Linux, Android, FreeBSD and OpenBSD. NIO channels don't hand out their socket, so this assumes access to it as a `SocketDescriptor`; the point is what the body becomes. grpc's `processID` is shown as optional, since System's `processID` is `nil` when the system reports none.
-
-> TODO (prose): whether `peerCredentials()` returns an optional for "no credentials" is still open; `try?` reads the same either way.
+grpc-swift-nio-transport reads the credentials of a Unix-domain peer with a different option and C struct on each platform: `LOCAL_PEEREPID` and `LOCAL_PEERCRED`'s `xucred` on Darwin, `SO_PEERCRED`'s `ucred` on Linux. It then checks for "no credentials", which each platform reports in its own way. The kernels differ in what they record, not just in spelling, so System's calls differ by platform too; even so, each of grpc's branches becomes one or two System calls with no C import. The full function, before and after, is in the Appendix (see **Example: grpc's peer credentials**).
 
 ### More candidates
 
@@ -376,7 +294,7 @@ extension SocketDescriptor {
 
 System keeps an internal table of each option's C type and width on each platform, and the integer forms convert to that width. Giving a number to an option known not to be an integer traps, in all builds, as does a value that doesn't fit. Names made with `init(rawValue:)` aren't in the table, so they're sent as C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
 
-`LocalOption` gets no per-level calls: its options are get-only structs, so callers use the raw form (or `peerCredentials()`).
+`LocalOption` gets no per-level calls: its options are get-only, so callers use the raw form, or `peerCredentials()` and Darwin's process ID calls.
 
 What the system does with a value of the wrong width:
 
@@ -463,32 +381,7 @@ extension SocketDescriptor {
   ///
   /// The corresponding C constant is `SO_ERROR`.
   public func pendingError() throws(SocketError) -> SocketError?
-
-  #if !os(Windows)
-  /// Returns the connected peer's credentials.
-  ///
-  /// The corresponding C constant is `SO_PEERCRED` (Darwin, FreeBSD: `LOCAL_PEERCRED`; Darwin adds `LOCAL_PEEREPID` for
-  /// the process ID).
-  public func peerCredentials() throws(SocketError) -> PeerCredentials
-  #endif
 }
-
-#if !os(Windows)
-extension SocketDescriptor {
-  /// The credentials of a connected Unix-domain peer.
-  @frozen
-  public struct PeerCredentials: Sendable, Hashable {
-    /// The peer's effective user ID.
-    public var userID: UserID
-    /// The peer's effective group ID (Darwin, FreeBSD: the first of `cr_groups`).
-    public var groupID: GroupID
-    /// The peer's process ID (Darwin: the effective one, `LOCAL_PEEREPID`), or `nil` when the system reports none.
-    public var processID: CInterop.ProcessID?
-
-    public init(userID: UserID, groupID: GroupID, processID: CInterop.ProcessID? = nil)
-  }
-}
-#endif
 
 extension SocketDescriptor {
   /// Joins an IPv4 multicast group on `interface`, or on the system's choice when `nil`.
@@ -605,17 +498,12 @@ extension CInterop {
   /// The C `linger` structure; `LINGER` on Windows (`u_short` fields).
   /// No Swift-named members: `l_linger` counts ticks on Darwin.
   public typealias Linger = linger
-
-  #if !os(Windows)
-  /// The C `pid_t` type.
-  public typealias ProcessID = pid_t
-  #endif
 }
 ```
 
 IPv4 joins take either an interface index or an interface address, as .NET's `MulticastOption` offers a local address or an interface index.
 
-`UserID` and `GroupID` are released System's types from `Stat`. `processID` is the new `CInterop.ProcessID`, and is `nil` when the system reports none: Linux reports 0 for a peer whose process the caller's pid namespace can't see, and on Darwin the pid comes from a second call that can fail. `PeerCredentials` has a public memberwise initializer, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do, so tests can build one. `CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
+`CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
 
 Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux with a 64-bit `time_t`) and `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways, and positive values round up to the platform's unit and clamp to its maximum.
 
@@ -626,6 +514,115 @@ Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux with a 64-bi
 Multicast joins by interface index or by interface address work on every platform; System uses whichever C form each platform accepts. The IPv4 interface getter returns an address.
 
 > TODO (prose): the shape of the IPv4 multicast interface getter (Windows reports an index; Linux reports 0.0.0.0 after the index setter) is still open.
+
+### Peer credentials
+
+The kernels record different things about a Unix-domain peer. Linux, Android and OpenBSD record its user, group and process when the connection is made. FreeBSD records those and the group list. Darwin records the user and group list; its process ID calls are separate and report the peer socket's most recent user at the time of the call, not the process that connected. System doesn't paper over this: the calls and members differ by platform.
+
+```swift
+#if os(Linux) || os(Android)
+extension SocketDescriptor {
+  /// Returns the credentials the system recorded for this socket's peer.
+  ///
+  /// A socket with no recorded credentials reports a user and group of -1, a peer whose process the caller's pid
+  /// namespace can't see reports a process ID of 0, and a listening socket reports its own credentials.
+  ///
+  /// The corresponding C constant is `SO_PEERCRED`.
+  public func peerCredentials() throws(SocketError) -> PeerCredentials
+}
+#endif
+
+#if os(OpenBSD)
+extension SocketDescriptor {
+  /// Returns the credentials the system recorded for this socket's peer.
+  ///
+  /// The corresponding C constant is `SO_PEERCRED`.
+  public func peerCredentials() throws(SocketError) -> PeerCredentials
+}
+#endif
+
+#if SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
+extension SocketDescriptor {
+  /// Returns the credentials recorded when the Unix-domain connection was made, or `nil` if the reply isn't a whole
+  /// `xucred`.
+  ///
+  /// On a socket that isn't Unix-domain, the call can reach an unrelated option and succeed with fewer bytes; that's
+  /// `nil`, as is a reply with another `cr_version` or no groups.
+  ///
+  /// The corresponding C constant is `LOCAL_PEERCRED`.
+  public func peerCredentials() throws(SocketError) -> PeerCredentials?
+}
+#endif
+
+#if SYSTEM_PACKAGE_DARWIN
+extension SocketDescriptor {
+  /// Returns the ID of the process that most recently used the peer's socket.
+  ///
+  /// The corresponding C constant is `LOCAL_PEERPID`.
+  public func peerProcessID() throws(SocketError) -> ProcessID
+
+  /// Returns the ID of the process the peer's socket acts for, or of its most recent user if it acts for none.
+  ///
+  /// The corresponding C constant is `LOCAL_PEEREPID`.
+  public func peerEffectiveProcessID() throws(SocketError) -> ProcessID
+}
+#endif
+
+#if !os(Windows)
+extension SocketDescriptor {
+  /// The credentials the system recorded for a Unix-domain peer, as the platform's C struct.
+  @frozen
+  public struct PeerCredentials: RawRepresentable, Sendable {
+    /// The raw C struct.
+    public var rawValue: CInterop.PeerCredentials
+
+    /// Creates a `PeerCredentials` from the raw C struct.
+    public init(rawValue: CInterop.PeerCredentials)
+
+    /// The peer's effective user ID.
+    ///
+    /// The corresponding C field is `uid` (Darwin, FreeBSD: `cr_uid`).
+    public var userID: UserID { get }
+
+    /// The peer's effective group ID.
+    ///
+    /// The corresponding C field is `gid` (Darwin, FreeBSD: `cr_groups[0]`).
+    public var groupID: GroupID { get }
+
+    #if os(Linux) || os(Android) || os(OpenBSD) || os(FreeBSD)
+    /// The ID of the peer's process when the connection was made.
+    ///
+    /// The corresponding C field is `pid` (FreeBSD: `cr_pid`).
+    public var processID: ProcessID { get }
+    #endif
+
+    #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
+    /// The peer's groups, effective group first.
+    ///
+    /// The corresponding C fields are `cr_groups` and `cr_ngroups`.
+    public var groups: [GroupID] { get }
+    #endif
+  }
+}
+
+extension CInterop {
+  #if os(Linux) || os(Android)
+  /// The C `ucred` type.
+  public typealias PeerCredentials = ucred
+  #elseif os(OpenBSD)
+  /// The C `sockpeercred` type.
+  public typealias PeerCredentials = sockpeercred
+  #elseif SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
+  /// The C `xucred` type.
+  public typealias PeerCredentials = xucred
+  #endif
+}
+#endif
+```
+
+`PeerCredentials` follows released System's `Stat`: it wraps the platform's C struct, has Swift-named members for the fields every platform has (`userID`, `groupID`), and has `processID` and `groups` only where the struct has them. Members that would mean different things on different platforms get different names: Darwin's process ID is a call, not a `processID` member, because it isn't recorded at connect. System doesn't change what the system reports; a Linux socket with no recorded credentials reports -1, as in C. `UserID` and `GroupID` are released System's types from `Stat`, and `ProcessID` is System's process ID type, proposed separately. `init(rawValue:)` lets tests build a value.
+
+**Open question.** On Darwin and FreeBSD, `LOCAL_PEERCRED`'s level is 0, which is also `IPPROTO_IP`, and its name is 1, which is also `IP_OPTIONS`, so on an IPv4 socket the call succeeds with 0 bytes. A typed read can't build an `xucred` from that, so on those two platforms `peerCredentials()` returns an optional. The alternatives (throwing, trapping, zero-filling) are under **Alternatives considered**.
 
 ### Errors
 
@@ -649,7 +646,7 @@ Windows ships with the same API as Unix. What differs:
 - `pendingError()` returns a `Win32.SocketError`.
 - `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). `SO_REUSEPORT` doesn't exist.
 - Keepalive idle and interval need Windows 10 1709 or later; keepalive count needs 1703 or later, at most 255.
-- No peer credentials.
+- No peer credentials. Windows' AF_UNIX can report the peer's process ID (`SIO_AF_UNIX_GETPEERPID`), a future direction.
 
 ## Source compatibility
 
@@ -663,7 +660,7 @@ This proposal is additive and ABI-compatible with existing code; all API is `@_a
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-`peerCredentials()` isn't available on Windows, and option names follow [SYS-0019](0019-socket-descriptor.md)'s per-platform availability, so cross-platform code guards those uses with `#if`.
+`peerCredentials()` and its members differ by platform and don't exist on Windows (see **Example: grpc's peer credentials** in the Appendix), and option names follow [SYS-0019](0019-socket-descriptor.md)'s per-platform availability, so cross-platform code guards those uses with `#if`.
 
 ## Future directions
 
@@ -673,8 +670,24 @@ This feature can be freely adopted and un-adopted in source code without affecti
 - Typed values for `TCP_INFO`, `TCP_CONNECTION_INFO` and `MPTCP_INFO`.
 - A typed accessor for `mtuDiscover`.
 - Windows `SIO_TIMESTAMPING` and other `WSAIoctl` controls.
+- More peer identity: Linux `SO_PEERGROUPS` (the group list) and `SO_PEERPIDFD` (a descriptor for the peer's process, which, unlike a process ID, can't be reused), Darwin `LOCAL_PEERTOKEN` (an audit token), and Windows `SIO_AF_UNIX_GETPEERPID`.
 
 ## Alternatives considered
+
+### Peer credentials
+
+We'd especially like feedback on how System exposes peer credentials. The platforms record different things, so the calls and members differ by platform instead of being unified.
+
+- **One `peerCredentials()` that behaves the same everywhere**: System would check the socket's family, type and connection first, and throw `.notSupportedOnSocket` or `.socketNotConnected` itself. It would report errors the Linux kernel doesn't (Linux reports -1 for an unconnected socket, and a listener's own credentials), reject sockets the kernels accept (a datagram `socketpair` on Linux and OpenBSD), and cost up to three more system calls, and `processID` still couldn't mean one thing, since Darwin's is the peer socket's most recent user.
+- **One `PeerCredentials?`, `nil` for "no credentials"**: System would read Linux's -1 and Darwin's empty reply as `nil` and pass other errors through. Which sockets give `nil` and which throw would still differ by platform, and System would be reinterpreting Linux's answer.
+- **An optional `processID` on every platform**: one member would hide that Darwin's comes from a separate, live call that fails once the peer closes, while the others are recorded at connect.
+- **Throwing on a short Darwin or FreeBSD reply**: the system reported success, so any error would be one System chose.
+- **Trapping on a short reply**: the same call on an IPv4 socket would crash only on Darwin and FreeBSD.
+- **Zero-filling a short reply**: a zeroed `xucred` reads as user 0, root.
+- **Only the bytes form, with `CInterop.PeerCredentials`**: every caller would decode the struct by hand, including Darwin's `cr_version` and `cr_ngroups` checks.
+- **Leaving peer credentials to a later proposal**: grpc-swift-nio-transport would keep importing Glibc and Darwin for them.
+
+### Other alternatives
 
 Option get and set:
 - **The generic `T` form** (including an `@unsafe` generic get and set): lost; a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option.
@@ -709,10 +722,6 @@ Typed accessors:
 - **A typed accessor for `reuseAddress`**: lost; the value is a plain flag, and the trap is semantic, so the docs carry it.
 - **A `get` prefix on accessors (`getReceiveTimeout()`)**: lost; released System has no `get` prefix.
 - **A typed `keepAliveIdle` accessor**: lost for now; the integer forms already send seconds on every platform, and its option name stays in [SYS-0019](0019-socket-descriptor.md).
-- **`PeerCredentials.processID` as `Int32?`**: lost; untyped beside `UserID` and `GroupID`.
-- **A non-optional `processID`**: lost; Linux reports 0 for a peer whose process the caller's pid namespace can't see.
-- **Throwing when Darwin's pid call fails**: lost; the user and group are still valid.
-- **Darwin `LOCAL_PEERPID` instead of `LOCAL_PEEREPID`**: lost; grpc-swift's transport reads the effective pid.
 
 Multicast:
 - **Deferring multicast**: lost; swift-nio joins groups, and the IPv4 join differs on every platform.
@@ -731,6 +740,120 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 
 ## Appendix
 
+### Example: grpc's peer credentials
+
+[grpc-swift-nio-transport's `unixDomainSocketPeerCredentials()`](https://github.com/grpc/grpc-swift-nio-transport/blob/ab9fd93b1352f0cb720573ac03acf3ba997df017/Sources/GRPCNIOTransportHTTP2Posix/Channel%2BUnixDomainSocketCredentials.swift#L30-L91):
+
+```swift
+  /// Reads kernel-validated peer credentials from this channel's underlying socket.
+  ///
+  /// Returns `nil` when UDS peer credentials aren't available.
+  internal func unixDomainSocketPeerCredentials() async -> UnixDomainSocketCredentials? {
+    // `SO_PEERCRED` and `LOCAL_PEERCRED` don't fail for other socket types: Linux reports a zero
+    // process ID with `(uid_t)-1`, and Darwin succeeds without writing anything.
+    guard case .unixDomainSocket? = self.localAddress else { return nil }
+    guard let provider = self as? any SocketOptionProvider else { return nil }
+
+    #if canImport(Darwin)
+    do {
+      // Darwin reports the peer's effective PID and its credentials through two separate options.
+      let peerProcessID: pid_t = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_LOCAL),
+        name: SocketOptionName(LOCAL_PEEREPID)
+      ).get()
+      let credentials: xucred = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_LOCAL),
+        name: SocketOptionName(LOCAL_PEERCRED)
+      ).get()
+
+      // `cr_groups` is only laid out as this version of `xucred` describes if the versions match,
+      // and only its first `cr_ngroups` entries are populated. The kernel puts the effective group
+      // first, so bail out rather than report an unset group. A zeroed `xucred` matches the version
+      // too, since `XUCRED_VERSION` is zero and NIO zeroes the buffer before the read, so
+      // `cr_ngroups` is what rejects it.
+      guard credentials.cr_version == UInt32(XUCRED_VERSION), credentials.cr_ngroups > 0 else {
+        return nil
+      }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: peerProcessID),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.cr_uid),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.cr_groups.0)
+      )
+    } catch {
+      return nil
+    }
+    #elseif canImport(Glibc) || canImport(Musl)
+    do {
+      let credentials: ucred = try await provider.unsafeGetSocketOption(
+        level: SocketOptionLevel(SOL_SOCKET),
+        name: SocketOptionName(SO_PEERCRED)
+      ).get()
+
+      // The kernel reports `(uid_t)-1` when it recorded no credentials. The process ID doesn't say
+      // the same thing: `pid_vnr` reports zero for a peer this process' PID namespace can't number,
+      // whose user and group are still valid.
+      guard credentials.uid != UInt32.max, credentials.gid != UInt32.max else { return nil }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: credentials.pid),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.uid),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.gid)
+      )
+    } catch {
+      return nil
+    }
+    #else
+    return nil
+    #endif
+  }
+```
+
+With this proposal, given the channel's socket as a `SocketDescriptor` (NIO channels don't expose it):
+
+```swift
+  internal func unixDomainSocketPeerCredentials() async -> UnixDomainSocketCredentials? {
+    guard case .unixDomainSocket? = self.localAddress else { return nil }
+
+    #if canImport(Darwin)
+    do {
+      let peerProcessID = try socket.peerEffectiveProcessID()
+      // `nil` when the reply isn't a whole `xucred` with at least one group.
+      guard let credentials = try socket.peerCredentials() else { return nil }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: peerProcessID.rawValue),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.userID.rawValue),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.groupID.rawValue)
+      )
+    } catch {
+      return nil
+    }
+    #elseif canImport(Glibc) || canImport(Musl)
+    do {
+      let credentials = try socket.peerCredentials()
+
+      // The kernel reports `(uid_t)-1` when it recorded no credentials.
+      guard credentials.userID.rawValue != UInt32.max, credentials.groupID.rawValue != UInt32.max else {
+        return nil
+      }
+
+      return UnixDomainSocketCredentials(
+        processID: UnixDomainSocketCredentials.ProcessID(rawValue: credentials.processID.rawValue),
+        userID: UnixDomainSocketCredentials.UserID(rawValue: credentials.userID.rawValue),
+        groupID: UnixDomainSocketCredentials.GroupID(rawValue: credentials.groupID.rawValue)
+      )
+    } catch {
+      return nil
+    }
+    #else
+    return nil
+    #endif
+  }
+```
+
+The platform branches stay, because the platforms differ, but each is one or two System calls with no C import, and the struct decoding (`xucred`'s version and group count, the C field names) is System's. The checks that remain are grpc's own choices about what counts as "no credentials". Behavior is unchanged on every platform: Linux keeps pid 0, and FreeBSD and OpenBSD still report none.
+
 ### Swift API to C mappings
 
 | Swift | C |
@@ -745,9 +868,10 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
 | `sendTimeout()`, `setSendTimeout(_:)` | `SO_SNDTIMEO` (as above) |
 | `linger()`, `setLinger(_:)` | `SO_LINGER` with `struct linger` (Darwin: `SO_LINGER_SEC`) |
 | `CInterop.Linger` | `struct linger` (Windows `LINGER`) |
-| `CInterop.ProcessID` | `pid_t` |
 | `pendingError()` | `SO_ERROR` |
-| `peerCredentials()` | `SO_PEERCRED` (Linux, Android, OpenBSD); `LOCAL_PEERCRED` (Darwin, FreeBSD; Darwin adds `LOCAL_PEEREPID` for the process ID) |
+| `peerCredentials()` | `SO_PEERCRED` (Linux, Android, OpenBSD); `LOCAL_PEERCRED` (Darwin, FreeBSD) |
+| `peerProcessID()`, `peerEffectiveProcessID()` | `LOCAL_PEERPID`, `LOCAL_PEEREPID` (Darwin) |
+| `CInterop.PeerCredentials` | `ucred` (Linux, Android), `sockpeercred` (OpenBSD), `xucred` (Darwin, FreeBSD) |
 | `joinMulticastGroup(_:interface:)`, `leaveMulticastGroup(_:interface:)` (IPv4) | `MCAST_JOIN_GROUP`/`MCAST_LEAVE_GROUP` (`group_req`); OpenBSD `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (`ip_mreqn`); Windows the same with `ip_mreq`, index as 0.x.x.x (24-bit) |
 | `joinMulticastGroup(_:interfaceAddress:)`, `leaveMulticastGroup(_:interfaceAddress:)` | `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` (`ip_mreq`) |
 | `joinMulticastGroup`, `leaveMulticastGroup` (IPv6) | `IPV6_JOIN_GROUP`/`IPV6_LEAVE_GROUP` (`ipv6_mreq`) |
@@ -765,6 +889,9 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 
 | Member | Darwin | Linux | Android | FreeBSD | OpenBSD | Windows | Note |
 |---|---|---|---|---|---|---|---|
-| `peerCredentials()`, `PeerCredentials` | yes (`LOCAL_PEERCRED`, `LOCAL_PEEREPID`) | yes (`SO_PEERCRED`) | yes (`SO_PEERCRED`) | yes (`LOCAL_PEERCRED`) | yes (`SO_PEERCRED`) | no | Windows has no peer credentials |
+| `peerCredentials()`, `PeerCredentials.userID`, `.groupID` | yes | yes | yes | yes | yes | no | an optional result on Darwin and FreeBSD |
+| `PeerCredentials.processID` | no | yes | yes | yes | yes | no | Darwin: `peerEffectiveProcessID()` |
+| `PeerCredentials.groups` | yes | no | no | yes | no | no | |
+| `peerProcessID()`, `peerEffectiveProcessID()` | yes | no | no | no | no | no | read at the call, not recorded at connect |
 
 Each option name's availability and quirks are [SYS-0019](0019-socket-descriptor.md)'s. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value.
