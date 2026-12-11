@@ -13,15 +13,17 @@
 
 ## Introduction
 
-This proposal is the third in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors) and [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution). It adds the calls that create, connect and transfer data on a `SocketDescriptor`, plus cross-platform non-blocking mode. Socket options are [SYS-0023](0023-socket-options.md). Windows ships alongside Unix.
+We propose adding socket operations to Swift System, allowing systems-level Swift programs to create sockets, connect them, and send and receive data, on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
+
+This proposal is the third in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors) and [SYS-0020](0020-socket-addresses-and-resolution.md) (Socket Addresses and Name Resolution). It adds the operations as methods on `SocketDescriptor`, along with non-blocking mode. Messages and socket options come in [SYS-0022](0022-socket-messages.md) and [SYS-0023](0023-socket-options.md).
 
 ## Motivation
 
-Adopters write these calls once per C library, plus a Windows path, and each platform-specific step, such as atomic non-blocking creation, `SIGPIPE` suppression, `EINTR` loops and Windows' `ioctlsocket`, is reimplemented in each package.
+The socket calls themselves are the same on every Unix platform, and Winsock follows them closely. What differs is the work around them: creating or accepting a socket that's already non-blocking, keeping a send on a broken connection from raising `SIGPIPE`, and on Windows, `ioctlsocket` in place of `fcntl`. Each package works these out for itself, per platform.
 
 ### Non-blocking accept
 
-swift-nio accepts connections with `accept4(SOCK_NONBLOCK)` on Linux, and elsewhere with `accept` followed by `fcntl` (or `ioctlsocket` on Windows), closing the new socket if that second step fails. In all, NIO sets non-blocking mode four ways: [`socket(SOCK_NONBLOCK)` on Linux](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L182-L185), `accept4` (below), [`fcntl(F_SETFL, flags | O_NONBLOCK)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L1083-L1087) and [`ioctlsocket(FIONBIO)` on Windows](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L620-L622).
+swift-nio makes a socket non-blocking in four ways: with [`SOCK_NONBLOCK` when it creates one on Linux](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L182-L185), with `accept4` and `SOCK_NONBLOCK` when it accepts one on Linux, and otherwise after the fact, with [`fcntl`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/System.swift#L1083-L1087) or, on Windows, [`ioctlsocket`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BSDSocketAPIWindows.swift#L620-L622). When that second step fails, NIO has to close the new socket itself.
 
 [swift-nio's `ServerSocket.accept(setNonBlocking:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/ServerSocket.swift#L107-L140):
 
@@ -79,13 +81,11 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
 }
 ```
 
-With `accept(nonBlocking:)`, the same code runs on every platform, cleanup included. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). NIO's mapping of errors into its own `IOError` is unchanged and left out of both versions. System uses `accept4` wherever the OS has it. NIO's `makeSocket` has the same shape: `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)` replaces its creation and non-blocking steps, and its `IPV6_V6ONLY` setup stays as it is.
+`accept(nonBlocking:)` uses `accept4` where the OS has it, and otherwise sets the mode itself and closes the new socket if that fails, so the `#if`s and the cleanup go away. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). Errors other than would-block throw `SocketError` here; NIO would still convert them to its own `IOError`, as its wrappers do today, and that conversion is left out. NIO's `makeSocket` has the same shape: `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)` replaces its creation and non-blocking steps, and its `IPV6_V6ONLY` setup stays as it is.
 
 ### SIGPIPE
 
-On Unix, sending on a connection the peer has closed raises `SIGPIPE`, which ends the process by default, so BlueSocket and swift-nio both opt out, each in its own way per platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, and calls `Glibc.send` or `Darwin.send` by name. swift-nio [ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113).
-
-With this proposal, `send` passes `MSG_NOSIGNAL` itself on Unix (see **SIGPIPE** below).
+On Unix, sending on a connection the peer has closed raises `SIGPIPE`, which ends the process by default. BlueSocket and swift-nio both opt out, differently on each platform. BlueSocket passes `MSG_NOSIGNAL` on Linux and sets `SO_NOSIGPIPE` elsewhere, calling `Glibc.send` or `Darwin.send` by name. swift-nio [ignores the signal process-wide on Linux, Android and OpenBSD, and sets `F_SETNOSIGPIPE` on Darwin](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketProtocols.swift#L85-L113).
 
 [BlueSocket's `write(from:bufSize:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L2968-L3045) (excerpt; the TLS delegate path is left out):
 
@@ -134,7 +134,7 @@ if setsockopt(self.socketfd, SOL_SOCKET, SO_NOSIGPIPE, &on, socklen_t(MemoryLayo
 }
 ```
 
-With this proposal, the send itself is the same on every platform:
+With this proposal, the send needs neither the flag nor an `#if`:
 
 ```swift
 let socket = SocketDescriptor(rawValue: self.socketfd)
@@ -156,13 +156,15 @@ while sent < bufSize {
 return sent
 ```
 
-`send` passes `MSG_NOSIGNAL` itself, so the call needs neither the flag nor `#if`. BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
+On Unix, `send` passes `MSG_NOSIGNAL` itself (see **SIGPIPE**). BlueSocket keeps its `SO_NOSIGPIPE` setup on Darwin: it also covers the TLS delegate's writes, and macOS before 11 ignores `MSG_NOSIGNAL`. `retryOnInterrupt: false` keeps BlueSocket's behavior of failing on `EINTR`.
 
 ## Proposed solution
 
-We add operations on `SocketDescriptor`: `open`, `close`, `shutdown` and `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that take a destination or report a sender; and the local and peer address. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe buffer overloads, and most operations that take or return an address also have an overload taking a C `sockaddr` pointer (see **C address pointer overloads**). Non-blocking mode is cross-platform, and Windows gets two `ioctlsocket` queries; whether they should be cross-platform too is open (see **Windows `ioctlsocket` queries**). Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws an error instead of raising `SIGPIPE`; we'd especially like feedback on this (see **SIGPIPE**).
+We add the socket operations to `SocketDescriptor`: `open`, `close` and `shutdown`, and on Unix `pair`; `bind`, `listen`, `accept` and `connect`; `send` and `receive`, with forms that send to a destination or report the sender; and `localAddress()` and `peerAddress()`. Buffers are `RawSpan` and `OutputRawSpan`, with unsafe-buffer overloads. Most operations that take or return an address also have an overload that takes a C `sockaddr` pointer and a length (see **C address pointer overloads**).
 
-Socket options are in [SYS-0023](0023-socket-options.md).
+`setNonBlocking(_:)` turns non-blocking mode on or off, and forms of `open` and `accept` with a `nonBlocking:` argument set it as they create the socket. On Windows, two `ioctlsocket` queries, `readableByteCount()` and `isAtOutOfBandMark()`, are also available; whether they should exist on Unix too is an open question (see **Windows `ioctlsocket` queries**).
+
+Every operation throws `SocketError`. On Unix, every send passes `MSG_NOSIGNAL`, so a broken connection throws `.brokenPipe` instead of raising `SIGPIPE`. That differs from C, and we'd especially like feedback on it (see **SIGPIPE**).
 
 ## Detailed design
 
