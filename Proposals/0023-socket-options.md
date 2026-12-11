@@ -14,7 +14,9 @@
 
 ## Introduction
 
-This proposal is the fifth in the sockets series. It adds the calls that read and write socket options: for each option level, `Bool` and integer forms that convert to each option's C width, and bytes forms for everything else; a raw form for any level; and typed accessors for timeouts, linger, the pending error, peer credentials and multicast.
+We propose adding socket options to Swift System, allowing systems-level Swift programs to read and set socket options through Swift types, on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
+
+This proposal is the fifth in the sockets series, after [SYS-0019](0019-socket-descriptor.md) to [SYS-0022](0022-socket-messages.md). It adds the calls that read and write socket options: for each option level, `Bool` and integer forms that convert to each option's C width, and bytes forms for everything else; a raw form for any level; and typed accessors for timeouts, linger, the pending error, peer credentials and multicast.
 
 The option levels and names (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option` and `LocalOption`) come from [SYS-0019](0019-socket-descriptor.md).
 
@@ -658,7 +660,7 @@ extension CInterop {
 
 ## Windows
 
-Windows ships with the same API as Unix. What differs:
+Winsock's socket options follow the BSD ones closely, and this proposal gives Windows the same API as Unix, except where noted below. The differences that matter to code using it:
 
 - Timeouts are `DWORD` milliseconds; System converts. After a send or receive times out, the connection is in an indeterminate state and should be closed.
 - `IP_MULTICAST_LOOP` takes effect on the receiving socket, not the sending one.
@@ -721,7 +723,7 @@ The integer forms' other corner cases:
 | Case | Example | What System does | Alternative, and why not |
 |---|---|---|---|
 | A width other than `int` on one platform | OpenBSD `IP_MULTICAST_TTL`/`IP_MULTICAST_LOOP` take exactly 1 byte | the table sends 1 byte there | always `int`: OpenBSD rejects it with `EINVAL` |
-| A 1-byte value elsewhere | FreeBSD `IP_TOS` as a send control message | not an option name here; [SYS-0022](0022-socket-messages.md)'s typed append picks the width | none needed in this pitch |
+| A 1-byte value elsewhere | FreeBSD `IP_TOS` as a send control message | not an option name here; [SYS-0022](0022-socket-messages.md)'s typed append picks the width | none needed in this proposal |
 | Unknown name | `IPOption(rawValue: 99)` | sent as C `int`; get decodes the reported length | trap, or require bytes: `int` is the common case |
 | Known non-integer option given a number | `setSocketOption(.linger, to: 1)` | traps in all builds | debug-only check: see above |
 | Value too large for the option | `UInt64.max` to an `int` option; 300 to OpenBSD's TTL | traps | throw: an error the system never reported; truncate: a value the caller didn't pass |
@@ -757,7 +759,7 @@ We considered `multicastTimeToLive()` and `multicastHops()` without a family pre
 
 ### Ownership
 
-Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
+Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this proposal follows `FileDescriptor`'s copyable model.
 
 ## Appendix
 

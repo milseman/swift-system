@@ -606,7 +606,7 @@ extension SocketDescriptor {
     public static var controlTruncated: MessageFlags { get }
 
     #if !os(Windows)
-    /// Do not generate `SIGPIPE` on broken pipe; the operation fails with
+    /// Don't raise `SIGPIPE` on a broken connection; the send throws
     /// `Errno.brokenPipe` instead. Darwin: macOS 11 and iOS 14 and later;
     /// earlier kernels ignore it and still raise `SIGPIPE`.
     ///
@@ -680,7 +680,7 @@ extension SocketDescriptor {
 
     #if !SYSTEM_PACKAGE_DARWIN && !os(Windows)
     /// Indicates that all subsequent input and output operations on the
-    /// socket will be nonblocking.
+    /// socket will be non-blocking.
     ///
     /// The corresponding C constant is `SOCK_NONBLOCK`.
     public static var nonBlocking: OpenOptions { get }
@@ -875,7 +875,7 @@ extension SocketDescriptor {
     public static var outOfBandInline: SocketOption { get }
 
     #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD)
-    /// Do not generate `SIGPIPE` on broken pipe.
+    /// Don't raise `SIGPIPE` on a broken connection.
     ///
     /// The corresponding C constant is `SO_NOSIGPIPE`.
     public static var noSigPipe: SocketOption { get }
@@ -913,12 +913,12 @@ extension SocketDescriptor {
     /// The corresponding C constant is `TCP_NODELAY`.
     public static var noDelay: TCPOption { get }
 
-    #if !os(Windows)
     /// Maximum segment size.
+    ///
+    /// On Windows, it can only be read. On OpenBSD, setting it can only lower it.
     ///
     /// The corresponding C constant is `TCP_MAXSEG`.
     public static var maxSegmentSize: TCPOption { get }
-    #endif
 
     #if !os(OpenBSD)
     /// Idle time before keepalive probes, in seconds.
@@ -994,6 +994,11 @@ extension SocketDescriptor {
     ///
     /// The corresponding C constant is `IP_HDRINCL`.
     public static var headerIncluded: IPOption { get }
+
+    /// Time to live for outgoing unicast packets.
+    ///
+    /// The corresponding C constant is `IP_TTL`.
+    public static var timeToLive: IPOption { get }
 
     /// Outgoing interface for multicast.
     ///
@@ -1169,6 +1174,11 @@ extension SocketDescriptor {
     public static var peerCredentials: LocalOption { get }
 
     #if SYSTEM_PACKAGE_DARWIN
+    /// Process ID of the connected peer.
+    ///
+    /// The corresponding C constant is `LOCAL_PEERPID`.
+    public static var peerProcessID: LocalOption { get }
+
     /// Effective process ID of the connected peer.
     ///
     /// The corresponding C constant is `LOCAL_PEEREPID`.
@@ -1527,10 +1537,10 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `Domain.vsock` | yes | yes | yes | no | no | no | Darwin: macOS 11 and later |
 | `Domain.packet` | no | yes | yes | no | no | no | |
 | `Domain.system`, `Domain.networkDevice` | yes | no | no | no | no | no | |
-| `ConnectionType.reliablyDeliveredMessage` | no | yes | yes | no | no | no | Linux and Android via TIPC |
+| `ConnectionType.reliablyDeliveredMessage` | no | yes | yes | no | no | no | Linux and Android via TIPC. Windows defines it, but only the optional Reliable Multicast provider supports it |
 | `ConnectionType.sequencedPacketStream` | no | yes | yes | yes | yes | no | Darwin's `AF_UNIX` handles only stream and datagram |
 | `ProtocolID.mptcp` | no | yes | no | no | no | no | Linux 5.6 and later with `CONFIG_MPTCP`; Android kernels don't enable it |
-| `MessageFlags.doNotRoute` | yes | yes | yes | yes | yes | yes | OpenBSD ignores it. Windows: a provider may ignore it |
+| `MessageFlags.noSignal` | yes | yes | yes | yes | yes | no | Darwin: macOS 11, iOS 14 and later; earlier kernels ignore it. Windows raises no signal |
 | `MessageFlags.endOfRecord` | yes | yes | yes | yes | yes | no | |
 | `MessageFlags.receivedDescriptorsCloseOnExec` | no | yes | yes | yes | yes | no | |
 | `MessageFlags.receivedDescriptorsCloseOnFork` | no | no | no | 15.0+ | 7.8+ | no | |
@@ -1549,7 +1559,7 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `ProtocolID.icmp` | Windows: raw sockets only |
 | `MessageFlags.waitForAll` | Windows: blocking stream sockets only |
 | `MessageFlags.dataTruncated`, `.controlTruncated` | Windows: result flags from `WSARecvMsg` only |
-| `MessageFlags.noSignal` | Darwin: macOS 11, iOS 14 and later; earlier kernels ignore it. Not on Windows, which raises no signal |
+| `MessageFlags.doNotRoute` | OpenBSD ignores it. Windows: a provider may ignore it |
 
 #### Option levels and names not available everywhere
 
@@ -1564,7 +1574,6 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `SocketOption.noSigPipe` | yes | no | no | yes | no | no | |
 | `SocketOption.peerCredentials` | no | yes | yes | no | yes | no | |
 | `SocketOption.timestamp` | yes | yes | yes | yes | yes | no | Windows' `SO_TIMESTAMP` names only a control message |
-| `TCPOption.maxSegmentSize` | yes | yes | yes | yes | yes | no | OpenBSD: set only lowers it |
 | `TCPOption.keepAliveIdle` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
 | `TCPOption.keepAliveInterval` | yes | yes | yes | yes | no | yes | Windows 10 version 1709 and later |
 | `TCPOption.keepAliveCount` | yes | yes | yes | yes | no | yes | Windows 10 version 1703 and later, at most 255 |
@@ -1579,6 +1588,7 @@ Members generally exist where the platform defines and supports them. Where a pl
 | `IPv6Option.doNotFragment` | yes | yes | yes | yes | yes | no | Windows defines `IPV6_DONTFRAG` and mentions it under `IPV6_USER_MTU`, but doesn't list it among its IPv6 options |
 | `IPOption.receiveExplicitCongestionNotification`, `IPv6Option.receiveExplicitCongestionNotification` | no | no | no | no | no | yes | |
 | `LocalOption.peerCredentials` | yes | no | no | yes | no | no | |
+| `LocalOption.peerProcessID` | yes | no | no | no | no | no | |
 | `LocalOption.peerEffectiveProcessID` | yes | no | no | no | no | no | |
 
 ### Other descriptor kinds

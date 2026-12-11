@@ -223,7 +223,7 @@ Naming (Proposed): the January draft's names stand where it has them (`SocketOpt
 
 **Membership (Settled; follows the constants guideline):** names from the January draft, plus names POSIX lists (POSIX.1-2017 `<sys/socket.h>` and `<netinet/in.h>`; Issue 8 not rechecked), plus names a real package uses (the options survey). Everything else is listed below as known constants not included.
 
-Known constants not included: `IP_TTL`, `IP_TOS` (not POSIX; no package sets them; NIO uses `IP_TOS` only as a control-message type); `SO_LINGER_SEC` (Darwin; §10's `linger` uses it internally, since `SO_LINGER` counts ticks there); `IP_MULTICAST_IFINDEX` (Darwin; §10's `setIPv4MulticastInterface(_: NetworkInterface)` uses it internally); `LOCAL_PEERPID`, `LOCAL_PEERUUID`, `LOCAL_PEEREUUID`, `LOCAL_PEERTOKEN` (Darwin); `SO_REUSEPORT_LB` (FreeBSD); `UDP_SEND_MSG_SIZE`, `UDP_RECV_MAX_COALESCED_SIZE` (Windows analogs of `segmentSize` and `receiveOffload`, with different value types); `MPTCP_TCPINFO`, `MPTCP_SUBFLOW_ADDRS`, `MPTCP_FULL_INFO` (Linux); `SO_REUSE_UNICASTPORT`, `SO_PORT_SCALABILITY`, `SO_CONDITIONAL_ACCEPT`, `SO_MAX_MSG_SIZE`, `SO_UPDATE_ACCEPT_CONTEXT` (Windows).
+Known constants not included: `IP_TOS` (not POSIX; no package sets it; NIO uses `IP_TOS` only as a control-message type); `SO_LINGER_SEC` (Darwin; §10's `linger` uses it internally, since `SO_LINGER` counts ticks there); `IP_MULTICAST_IFINDEX` (Darwin; §10's `setIPv4MulticastInterface(_: NetworkInterface)` uses it internally); `LOCAL_PEERUUID`, `LOCAL_PEEREUUID`, `LOCAL_PEERTOKEN` (Darwin); `SO_REUSEPORT_LB` (FreeBSD); `UDP_SEND_MSG_SIZE`, `UDP_RECV_MAX_COALESCED_SIZE` (Windows analogs of `segmentSize` and `receiveOffload`, with different value types); `MPTCP_TCPINFO`, `MPTCP_SUBFLOW_ADDRS`, `MPTCP_FULL_INFO` (Linux); `SO_REUSE_UNICASTPORT`, `SO_PORT_SCALABILITY`, `SO_CONDITIONAL_ACCEPT`, `SO_MAX_MSG_SIZE`, `SO_UPDATE_ACCEPT_CONTEXT` (Windows).
 
 Member names are proposals. Where a platform spells the C constant differently but the option means the same thing, one member maps per platform, and its doc comment names each platform's C constant (Proposed; precedents: the live pitch's `ProtocolID.ipv4` is `IPPROTO_IPV4`, or `IPPROTO_IPIP` on Linux and Android, and the January draft's `keepAliveIdle` is `TCP_KEEPALIVE` or `TCP_KEEPIDLE`). Where the meaning differs, the Notation rule leaves the member out instead:
 - `keepAliveIdle`: `TCP_KEEPALIVE`/`TCP_KEEPIDLE`.
@@ -280,7 +280,7 @@ Key:
 | Member | C | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | Value type and notes |
 |---|---|---|---|---|---|---|---|---|---|
 | `noDelay` | `TCP_NODELAY` | Y 1 | Y 1 | Y 1 | Y 1 | Y 1 | Y 1 | Y 1 | int / DWORD BOOL |
-| `maxSegmentSize` | `TCP_MAXSEG` | Y 2 | Y 2 | Y 2 | Y 2 | Y 2 | Y 2 | D? 4 | int. OpenBSD set only lowers it (tcp_usrreq.c:372-380). Windows: defined (ws2ipdef.h:257) but not in Microsoft's IPPROTO_TCP table (unverified). |
+| `maxSegmentSize` | `TCP_MAXSEG` | Y 2 | Y 2 | Y 2 | Y 2 | Y 2 | Y 2 | Y 4 | int. OpenBSD set only lowers it (tcp_usrreq.c:372-380). Windows: get only; Microsoft's `getsockopt` page documents `TCP_MAXSEG` (Windows 10 and later), and neither the `setsockopt` page nor the IPPROTO_TCP table lists it. |
 | `keepAliveIdle` | `TCP_KEEPIDLE` / `TCP_KEEPALIVE` | Y `TCP_KEEPALIVE` 0x10 | Y 4 | Y 4 | Y 4 | Y 0x100 | -- | Y 3 | int seconds. Darwin `optval * TCP_RETRANSHZ` (tcp_usrreq.c:2455), FreeBSD `ui *= hz` (tcp_usrreq.c:2244), Windows DWORD seconds, 10 1709+. On Windows `TCP_KEEPIDLE` is an alias of `TCP_KEEPALIVE` (ws2ipdef.h:256, 270). |
 | `keepAliveInterval` | `TCP_KEEPINTVL` | Y 0x101 | Y 5 | Y 5 | Y 5 | Y 0x200 | -- | Y 17 | int seconds; Windows 10 1709+ |
 | `keepAliveCount` | `TCP_KEEPCNT` | Y 0x102 | Y 6 | Y 6 | Y 6 | Y 0x400 | -- | Y 16 | int; Windows 10 1703+, at most 255 |
@@ -299,6 +299,7 @@ Key:
 | Member | C | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | Value type and notes |
 |---|---|---|---|---|---|---|---|---|---|
 | `headerIncluded` | `IP_HDRINCL` | Y 2 | Y 3 | Y 3 | Y 3 | Y 2 | Y 2 | Y 2 | int; raw sockets only (handled in raw_ip.c on the BSDs) |
+| `timeToLive` | `IP_TTL` | Y 4 | Y 2 | Y 2 | Y 2 | Y 4 | Y 4 | Y 4 | int (Windows DWORD). xnu, FreeBSD and OpenBSD in.h; Linux uapi in.h; windows-sys. Microsoft: "IP_TTL support is not required"; a provider without it fails `getsockopt`. Added 2026-12-11 (Michael), for parity with `IPv6Option.unicastHops`; Rust std, Go x/net/ipv4 and .NET expose it |
 | `multicastInterface` | `IP_MULTICAST_IF` | Y 9 | Y 32 | Y 32 | Y 32 | Y 9 | Y 9 | Y 9 | `in_addr` or `ip_mreqn` by size (see the options survey); Windows DWORD (address or index) |
 | `multicastTimeToLive` | `IP_MULTICAST_TTL` | Y 10 | Y 33 | Y 33 | Y 33 | Y 10 | Y 10 | Y 10 | `u_char`. OpenBSD requires exactly 1 byte (ip_output.c:1497). Windows DWORD. |
 | `multicastLoop` | `IP_MULTICAST_LOOP` | Y 11 | Y 34 | Y 34 | Y 34 | Y 11 | Y 11 | Y 11 | as above |
@@ -330,6 +331,7 @@ Key:
 | Member | C | Darwin | glibc | musl | Android | FreeBSD | OpenBSD | Windows | Value type and notes |
 |---|---|---|---|---|---|---|---|---|---|
 | `peerCredentials` | `LOCAL_PEERCRED` | Y 0x1 | -- | -- | -- | Y 1 | -- | -- | `struct xucred`, get only; the layout differs between Darwin and FreeBSD. xnu un.h:88; FreeBSD un.h:65. Used by grpc-swift-nio-transport (options survey). Linux and OpenBSD use `SocketOption.peerCredentials` (`SO_PEERCRED`) |
+| `peerProcessID` | `LOCAL_PEERPID` | Y 0x2 | -- | -- | -- | -- | -- | -- | `pid_t`, get only. xnu un.h:89. Read by SYS-0023's `peerProcessID()` |
 | `peerEffectiveProcessID` | `LOCAL_PEEREPID` | Y 0x3 | -- | -- | -- | -- | -- | -- | `pid_t`, get only. xnu un.h:90. Used by grpc-swift-nio-transport |
 
 Per-platform notes that follow from the table (Settled; see Notation):
@@ -338,7 +340,7 @@ Per-platform notes that follow from the table (Settled; see Notation):
   - `exclusiveAddressUse` exists only on Windows.
   - `timestamp` is unavailable: on Windows, `SO_TIMESTAMP` names only a control message, which the `SIO_TIMESTAMPING` ioctl enables (the meaning differs).
   - `doNotRoute` is available with a doc note: Microsoft providers accept it and silently ignore it.
-  - `maxSegmentSize` is unavailable until a Windows test shows `TCP_MAXSEG` works: it's defined (ws2ipdef.h:257) but appears nowhere in Microsoft's IPPROTO_TCP table. Adding it later is additive.
+  - `maxSegmentSize` is available, for reading (Settled 2026-12-11, Michael): Microsoft's `getsockopt` page documents `TCP_MAXSEG` for Windows 10 and later; the `setsockopt` page and the IPPROTO_TCP table don't list it. Its doc comment says it can only be read there.
   - IPv6 `doNotFragment` is unavailable: it's missing from Microsoft's IPPROTO_IPV6 table, and is mentioned only in the `IPV6_USER_MTU` row.
 - **Linux:** `sendLowWaterMark` is get-only and always returns 1; setting it fails.
 - **Darwin:** `IPV6_RECVPKTINFO` (61) and `IPV6_DONTFRAG` (62) are defined only under `__APPLE_USE_RFC_3542`, so the Darwin module doesn't import them. System supplies the values itself, as NIO does. Darwin also delivers IPv6 packet info as message type 46 (`IPV6_3542PKTINFO`), which the module doesn't import either.
