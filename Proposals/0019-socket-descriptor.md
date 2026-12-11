@@ -1174,12 +1174,12 @@ extension SocketDescriptor {
     public static var peerCredentials: LocalOption { get }
 
     #if SYSTEM_PACKAGE_DARWIN
-    /// Process ID of the connected peer.
+    /// ID of the process that most recently used the peer's socket.
     ///
     /// The corresponding C constant is `LOCAL_PEERPID`.
     public static var peerProcessID: LocalOption { get }
 
-    /// Effective process ID of the connected peer.
+    /// ID of the process the peer's socket acts for, or of its most recent user if it acts for none.
     ///
     /// The corresponding C constant is `LOCAL_PEEREPID`.
     public static var peerEffectiveProcessID: LocalOption { get }
@@ -1422,7 +1422,7 @@ We'd especially like feedback on these names:
 
 `datagram` and `raw` are connectionless, so the name `ConnectionType` fits only some of its members. C and POSIX call this argument the socket *type*, and the GNU C Library manual calls it the *communication style*. Alternatives include `Style`, `Semantics` and `Kind`; `SocketType` would repeat `Socket` inside `SocketDescriptor`. This proposal keeps `ConnectionType`, which reads well for the common stream and datagram cases.
 
-`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but it follows the per-level pattern (`IPOption`, `TCPOption`) for the socket level.
+`SocketOption` also repeats "Socket" inside `SocketDescriptor`, but there the word names an option level, not the descriptor. Each option-name type is named for its level: `OptionLevel.socket` (`SOL_SOCKET`) has `SocketOption`, just as `OptionLevel.tcp` has `TCPOption` and `OptionLevel.ip` has `IPOption`.
 
 ### Extension on `FileDescriptor`
 

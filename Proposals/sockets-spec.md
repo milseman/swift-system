@@ -54,7 +54,6 @@ These are the design guidelines for this series: defaults and tiebreakers, not r
 - **The January draft.** Where the [January 2026 sockets draft](https://github.com/apple/swift-system/pull/281) answers a design question, start from its answer, and record the other option in Alternatives considered or as an open question.
 - **Released System over the January draft.** Where the January draft and released swift-system disagree, prefer released System, and record the January choice in Alternatives considered.
 - **Constants.** A constant or option-name type includes the January draft's constants, plus additions with a reason: POSIX lists it, or a real adopter needs it. Every other constant a platform defines is listed by name as a known constant not included, so nothing deferred is forgotten.
-- **Members on C structs.** Swift-named members on C structs (for example `sockaddr_in.port`) are fine and appropriate, and may use nicer Swift types where the context fits.
 - **C names.** C names go in doc comments. Use `@available(*, unavailable, renamed:)` declarations under C names sparingly.
 - **Doc comments.** Doc comments describe System's interface, not the platforms' behavior: System isn't a manual for systems programming, and obscure platform behavior is for the developer to look up. A doc comment adds a note only for a clear footgun (for example `SIGPIPE` on `send`, or a handle that stays open after a failed `close`). The platform facts in this spec are a reference for reviewers and the implementation, not doc-comment content.
 - **Descriptor kinds.** Downcasts throw and upcasts don't, as one pattern across descriptor kinds (`SocketDescriptor(_: FileDescriptor) throws`, `fileDescriptor` never fails).
@@ -603,29 +602,15 @@ extension SocketAddress {
 - **Classification properties** (`isMulticast` and so on) are layer 2. NIO's `isMulticast` (`SocketAddresses.swift:722-746`) is the adopter use; the rest are the minimal set the zone rules in 6.7 and the P5 multicast accessors need.
 - **Windows:**
   - `in_addr` holds its address in a union (`S_un.S_addr`) and `in6_addr` in `u.Byte`/`u.Word`; `sin6_scope_id` is in an anonymous union with `SCOPE_ID` (windows-sys `SOCKADDR_IN6_0`).
-  - The members above hide all of it. NIO needs `#if os(Windows)` at every `s_addr` access (`SocketAddresses.swift:621-629, 704-711, 728-738`); with these members it needs none.
+  - The views' members hide all of it. NIO needs `#if os(Windows)` at every `s_addr` access (`SocketAddresses.swift:621-629, 704-711, 728-738`); converting to a view (`SocketAddress.IPv4(rawValue:)`), it needs none.
 
-#### Swift-named members on the C structs (Settled; the members-on-C-structs guideline)
+#### No Swift-named members on the address C structs (Settled 2026-12-11)
 
-```swift
-extension CInterop.SockAddrIn  { public init(address: SocketAddress.IPv4.Address, port: UInt16)
-                                 public var address: SocketAddress.IPv4.Address { get set }
-                                 public var port: UInt16 { get set } }
-extension CInterop.SockAddrIn6 { public init(address: SocketAddress.IPv6.Address, port: UInt16,
-                                             flowLabel: UInt32 = 0, scopeID: UInt32 = 0)
-                                 public var address: SocketAddress.IPv6.Address { get set }
-                                 public var port: UInt16 { get set }
-                                 public var flowLabel: UInt32 { get set }
-                                 public var scopeID: UInt32 { get set } }
-extension CInterop.SockAddrUn  { public var path: FilePath { get } }
-extension CInterop.SockAddr        { public var family: SocketDescriptor.Domain { get set } }
-extension CInterop.SockAddrStorage { public var family: SocketDescriptor.Domain { get set } }
-```
+System adds no public members to `sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr` or `sockaddr_storage`. Code holding one converts with the view's `init(rawValue:)` (`SocketAddress.IPv4(rawValue: x).address`), which needs no C import under `MemberImportVisibility`.
 
-- **One vocabulary, two receivers.** Each C-struct member has the same name, type and semantics as the wrapper's member, and the wrapper's member is implemented by it. So "two ways to the same fields" is one spelling (`x.port`) that works whether `x` is `SocketAddress.IPv4` or `sockaddr_in`, and the two can't drift. Rationale: the addresses rationale notes, section 1.3.
-- **`family` setters** trap if the value doesn't fit `CInterop.AddressFamily` (8 bits on Darwin and the BSDs). Every `Domain` member fits.
-- **Not added:** members on `in_addr`/`in6_addr` (use `IPv4.Address(rawValue:)`), and a settable `path` on `sockaddr_un` (setting can fail; use `SocketAddress.Unix`).
-- **Collision check:** NIO's own extensions on these structs are internal and use other names (`withSockAddr`, `addressDescription`, `convert`: `SocketAddresses.swift:776-820`, `BaseSocket.swift:44-82`). Foundation's are `fileprivate` (`Port.swift:185, 236`). Neither conflicts.
+- **Why:** they aren't needed. The views store exactly the C struct, so code holding one wraps it with `init(rawValue:)` and uses the view's members, with no C import. Background: such code exists while libraries keep C structs in their public API (NIO 2's `IPv4Address.address: sockaddr_in`; swift-nio-extras reads its fields in `WritePCAPHandler.swift:623-627` and `NIOSOCKS/Messages/SOCKSRequest.swift:225-231`), and NIO's own extensions on these structs are internal (`SocketAddresses.swift:776-820`, `BaseSocket.swift:44-82`).
+- **Previously proposed:** `address`, `port` and an initializer on `sockaddr_in` and `sockaddr_in6` (plus `flowLabel` and `scopeID` on `sockaddr_in6`), `path` on `sockaddr_un`, `family` on `sockaddr` and `sockaddr_storage`, under a "members on C structs" guideline, now deleted. Michael on 2026-12-11: do we "_really_ expect libraries to be interacting with the C structs instead of our wrappers?"
+- **Message headers differ:** §12.9's members stay, because no view type covers `msghdr`, `cmsghdr` or `iovec`.
 
 ### 6.5 `SocketAddress.Unix` [P2] (Proposed)
 
@@ -742,7 +727,6 @@ System parses and prints addresses itself, in Swift. It doesn't call `inet_pton`
 | `SocketAddress`, IPv4, IPv6 (all members), text forms | Y | Y | Y | Y | Y | Y | Y |
 | `SocketAddress.Unix` | Y | Y | Y | Y | Y | Y | Y (10 1803+, stream only) |
 | `NetworkInterface` | Y | Y | Y | Y | Y | Y | Y (Vista+) |
-| Swift-named members on C structs | Y | Y | Y | Y | Y | Y | Y |
 
 **Y**: proposed, as in §12.11.
 
@@ -1739,7 +1723,7 @@ extension CInterop {
   public typealias MMsgHdr = /* System's own struct */  // Linux, Android, FreeBSD, OpenBSD only
 }
 
-// Swift-named members on the C structs (see Guidelines)
+// Swift-named members on the C structs (no view type covers these headers)
 extension CInterop.CMsgHdr {
   public var length: Int { get set }                     // cmsg_len, normalized
   public var type: SocketDescriptor.AncillaryMessageType { get set }   // cmsg_level, cmsg_type
@@ -1904,7 +1888,7 @@ The proposals record the ones reviewers need in Alternatives considered.
    - `SO_REUSEPORT` does have a same-user rule on BSD.
 8. [P1] **`MessageFlags.none`:** dropped (`[]` instead), following released System.
 9. [P2] **`SocketAddress.Unix`:** stores `FilePath`, not `String` (released System preferred over the January draft; see Guidelines).
-10. [P2] **`IPv4`/`IPv6`:** gain `Address` host types, a settable `port`, Swift-named members on the C structs and `rawValue`.
+10. [P2] **`IPv4`/`IPv6`:** gain `Address` host types, a settable `port` and `rawValue`.
 11. [P2] **`addressString`:** becomes `address.description`, printed by System per RFC 5952.
 12. [P2] **`ExpressibleByStringLiteral`:** deferred to a future direction (§6.7), with only numeric IPv6 zones.
 13. [P2] **`AddressResolutionError`:** a typealias per platform (a struct with `rawValue`, `systemError` and named members on Unix), not a struct with a bare `code`/`message`; this follows released `Errno`'s `rawValue` shape.

@@ -260,16 +260,16 @@ case .v6(let v6Addr):
     return withUnsafeBytes(of: &v6WireAddress) { $0[0] == 0xff }
 ```
 
-This proposal adds Swift-named members to the C structs, so code that keeps `sockaddr_in` and `sockaddr_in6` values, as NIO does, can ask the address directly:
+With this proposal, NIO can read the address through System's view of the C struct:
 
 ```swift
 case .v4(let v4Addr):
-    return v4Addr.address.address.isMulticast
+    return SystemPackage.SocketAddress.IPv4(rawValue: v4Addr.address).address.isMulticast
 case .v6(let v6Addr):
-    return v6Addr.address.address.isMulticast
+    return SystemPackage.SocketAddress.IPv6(rawValue: v6Addr.address).address.isMulticast
 ```
 
-Here `v4Addr.address` is the `sockaddr_in` NIO stores, and `.address` on it is this proposal's `IPv4.Address`. [NIO's `==` and `hash(into:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) have the same `#if` around their `s_addr` accesses, and the `address` member removes it there too.
+Here `v4Addr.address` is the `sockaddr_in` NIO stores. `IPv4(rawValue:)` wraps it as it is, and the view's `address` reads its `sin_addr` field as an `IPv4.Address`. The module name is needed only because NIO's own `SocketAddress` shadows System's inside NIO. [NIO's `==` and `hash(into:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) have the same `#if` around their `s_addr` accesses, and the views remove it there too.
 
 ## Proposed solution
 
@@ -588,43 +588,6 @@ On the socket address types (`IPv4`, `IPv6` and `Unix`), `rawValue` follows `Sta
 Ports are in host byte order everywhere.
 
 `IPv4` equality compares the family, port and address, and ignores `sin_zero` and `sin_len`. `IPv6` equality is strict: it compares the family, port, the whole `sin6_flowinfo`, the address and the scope ID. The host `Address` types compare their bits. swift-nio's equality compares the same fields.
-
-### Swift-named members on the C structs
-
-```swift
-extension CInterop.SockAddrIn {
-  public init(address: SocketAddress.IPv4.Address, port: UInt16)
-  public var address: SocketAddress.IPv4.Address { get set }
-  public var port: UInt16 { get set }
-}
-
-extension CInterop.SockAddrIn6 {
-  public init(address: SocketAddress.IPv6.Address, port: UInt16,
-              flowLabel: UInt32 = 0, scopeID: UInt32 = 0)
-  public var address: SocketAddress.IPv6.Address { get set }
-  public var port: UInt16 { get set }
-  public var flowLabel: UInt32 { get set }
-  public var scopeID: UInt32 { get set }
-}
-
-extension CInterop.SockAddrUn {
-  public var path: FilePath { get }
-}
-
-extension CInterop.SockAddr {
-  /// Traps if the value doesn't fit `CInterop.AddressFamily` (8 bits on Darwin and the BSDs).
-  public var family: SocketDescriptor.Domain { get set }
-}
-
-extension CInterop.SockAddrStorage {
-  /// Traps if the value doesn't fit `CInterop.AddressFamily`.
-  public var family: SocketDescriptor.Domain { get set }
-}
-```
-
-Each member has the same name, type and meaning as the view's member, which is implemented with it, so `x.port` means the same thing whether `x` is a `SocketAddress.IPv4` or a `sockaddr_in`.
-
-There are no members on `in_addr` or `in6_addr`; use `IPv4.Address(rawValue:)` and `IPv6.Address(rawValue:)`. `path` on `sockaddr_un` is get-only, because setting a path can fail. Use `SocketAddress.Unix` to build one.
 
 ### `SocketAddress.Unix`
 
@@ -1023,7 +986,7 @@ Winsock's address structs and resolver functions follow the BSD ones closely, an
 Addresses:
 
 - Each type wraps the matching Winsock struct. There's no `sa_len`, and the family is a 16-bit `ADDRESS_FAMILY`.
-- The address fields of `in_addr` and `in6_addr`, and `sin6_scope_id`, sit inside unions (`S_un.S_addr`, `u.Byte`, and an anonymous union with `SCOPE_ID`). The members in this proposal read and write them without an `#if`.
+- The address fields of `in_addr` and `in6_addr`, and `sin6_scope_id`, sit inside unions (`S_un.S_addr`, `u.Byte`, and an anonymous union with `SCOPE_ID`). The views' members read and write them without an `#if`.
 - Unix-domain sockets need Windows 10 version 1803 or later, and support only stream sockets. `sun_path` holds 108 bytes, as on Linux.
 - Windows doesn't autobind an unnamed Unix-domain socket. Microsoft says Windows accepts abstract addresses, but System detects them only on Linux and Android, so on Windows `SocketAddress.unix` reads one as unnamed.
 
@@ -1051,7 +1014,7 @@ Errors:
 
 ## Source compatibility
 
-This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it, as `NIOCore.SocketAddress` or `SystemPackage.SocketAddress`. Inside NIO's own modules, NIO's `SocketAddress` shadows System's, so NIO code keeps compiling.
+This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases. A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it, as `NIOCore.SocketAddress` or `SystemPackage.SocketAddress`. Inside NIO's own modules, NIO's `SocketAddress` shadows System's, so NIO code keeps compiling.
 
 ## ABI compatibility
 
@@ -1095,10 +1058,6 @@ We considered making `SocketAddress` an enum with `.ipv4`, `.ipv6` and `.unix` c
 We also considered exposing only the C structs, which leaves byte order, initialization and lengths in user code, and typealiasing the views to the C structs, which needs retroactive conformances on imported types and would make `IPv4()` a zero-initialized struct with the wrong family. A separate `SocketAddress.Family` type over `sa_family_t` would duplicate `Domain`'s values, need a conversion at every resolve-then-open, and have a different width on different platforms.
 
 We also considered offering only `withUnsafePointer`. But editing an address in place needs a mutable counterpart, and receiving one from a C call needs `init(unsafeUninitializedCapacity:)`.
-
-### Swift-named members on the C structs
-
-We considered offering only the views, with no members on the C structs. But adopters that keep C structs, such as swift-nio and swift-corelibs-foundation, want the same vocabulary on them, and implementing the views with the members keeps the two from drifting apart.
 
 ### Parsing and printing with `inet_pton` and `inet_ntop`
 
@@ -1193,7 +1152,6 @@ There's no `badHints` member: `EAI_BADHINTS` isn't POSIX, and it's reachable thr
 | `SocketAddress`, `IPv4`, `IPv6` (all members), text forms | yes | yes | yes | yes | yes | yes | yes |
 | `SocketAddress.Unix` | yes | yes | yes | yes | yes | yes | 10 version 1803+, stream only |
 | `NetworkInterface` | yes | yes | yes | yes | yes | yes | yes |
-| Swift-named members on C structs | yes | yes | yes | yes | yes | yes | yes |
 | `resolve`, `reverseLookup`, hints, results | yes | yes | yes | yes | yes | yes | yes (`GetAddrInfoW`/`GetNameInfoW`) |
 | `AddressResolutionError` | yes | yes | yes | yes | yes | yes | yes (`Win32.SocketError`) |
 
