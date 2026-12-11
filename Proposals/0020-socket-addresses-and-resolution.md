@@ -13,201 +13,229 @@
 
 ## Introduction
 
-This proposal is the second in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors). It adds `SocketAddress`, with IPv4, IPv6 and Unix-domain views; host-address types, with System's own text parsing and printing; name resolution (`getaddrinfo` and `getnameinfo`) with its own error type; and interface index and name lookup. Everything here ships on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
+We propose adding socket addresses and name resolution to Swift System, allowing systems-level Swift programs to build, inspect and print the addresses that socket calls take and return, and to resolve host names, on Darwin, Linux, Android, FreeBSD, OpenBSD and Windows.
+
+This proposal is the second in the sockets series, after [SYS-0019](0019-socket-descriptor.md) (Socket Descriptors). It adds `SocketAddress` and its IPv4, IPv6 and Unix-domain views, parsing and printing of IP address text, name resolution with `getaddrinfo` and `getnameinfo`, and lookup of network interfaces by name and index.
+
+Socket operations that take these addresses, such as `bind`, `connect` and `accept`, come next, in [SYS-0021](0021-socket-operations.md).
 
 ## Motivation
 
-Working with socket addresses today means working with the C structs directly: `sockaddr_in`, `sockaddr_in6` and `in_addr`, `sin_len` on Darwin and the BSDs, byte order, `inet_pton`/`inet_ntop`, and `getaddrinfo`, which Windows spells `GetAddrInfoW`, with wide-character strings. Adopters write each of these once per platform.
+Socket addresses are C structs, `sockaddr_in`, `sockaddr_in6` and `sockaddr_un`, passed to calls such as `bind`, `connect` and `sendto` as a pointer and a length. Currently, Swift code works with these structs field by field: it converts ports and addresses to network byte order, deals with the length field that Darwin and the BSDs have, and frees the results of `getaddrinfo` by hand. The structs and functions mean the same thing on every platform, but they don't look the same from Swift. Windows reaches the address fields through unions and resolves names with `GetAddrInfoW` and wide strings, and C library modules import some constants with different types.
+
+This proposal gives these structs and functions Swift types and names. Where the platforms really differ, such as which resolution flags exist or what an empty set of flags means on Darwin, the differences stay visible.
 
 ### Name resolution
 
-swift-corelibs-foundation's `Host` resolves names with two separate implementations: `GetAddrInfoW`/`GetNameInfoW` with wide-character buffers on Windows, and `getaddrinfo`/`getnameinfo` elsewhere, with one `#if` inside the Unix path for how the socket type imports and another for the type of `getnameinfo`'s buffer length.
-
-[swift-corelibs-foundation's `Host._resolve()`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Host.swift#L215-L345):
+[swift-nio's `getaddrinfo` resolver](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L196) has one code path for Windows and one for everything else. They do the same thing, but on Windows the host and port are converted to wide strings, the results come back as an `ADDRINFOW` list freed with `FreeAddrInfoW`, and the error text comes from `gai_strerrorA`, which Microsoft documents as not thread-safe:
 
 ```swift
-internal func _resolve() {
-    guard _resolved == false else { return }
-#if os(Windows)
-    if let info = _info {
-      if _type == .current { return _resolveCurrent(withInfo: info) }
+private func resolveBlocking(host: String, port: Int) {
+    #if os(Windows)
+    host.withCString(encodedAs: UTF16.self) { wszHost in
+        String(port).withCString(encodedAs: UTF16.self) { wszPort in
+            var pResult: UnsafeMutablePointer<ADDRINFOW>?
 
-      var hints: ADDRINFOW = ADDRINFOW()
-      memset(&hints, 0, MemoryLayout<ADDRINFOW>.size)
+            var aiHints: ADDRINFOW = ADDRINFOW()
+            aiHints.ai_socktype = self.aiSocktype.rawValue
+            aiHints.ai_protocol = self.aiProtocol.rawValue
 
-      switch (_type) {
-      case .name:
-        hints.ai_flags = AI_PASSIVE | AI_CANONNAME
-      case .address:
-        hints.ai_flags = AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST
-      case .current:
-        break
-      }
-      hints.ai_family = AF_UNSPEC
-      hints.ai_socktype = SOCK_STREAM
-      hints.ai_protocol = IPPROTO_TCP.rawValue
-
-      var aiResult: UnsafeMutablePointer<ADDRINFOW>?
-      var bSucceeded: Bool = false
-      info.withCString(encodedAs: UTF16.self) {
-        if GetAddrInfoW($0, nil, &hints, &aiResult) == 0 {
-          bSucceeded = true
-        }
-      }
-      guard bSucceeded == true else { return }
-      defer { FreeAddrInfoW(aiResult) }
-
-      var wszHostName: [WCHAR] = Array<WCHAR>(repeating: 0, count: Int(NI_MAXHOST))
-
-      while aiResult != nil {
-        let aiInfo: ADDRINFOW = aiResult!.pointee
-        var sa_len: socklen_t = 0
-
-        switch aiInfo.ai_family {
-        case AF_INET:
-          sa_len = socklen_t(MemoryLayout<sockaddr_in>.size)
-        case AF_INET6:
-          sa_len = socklen_t(MemoryLayout<sockaddr_in6>.size)
-        default:
-          aiResult = aiInfo.ai_next
-          continue
-        }
-
-        let lookup = { (content: inout [String], flags: Int32) in
-          if GetNameInfoW(aiInfo.ai_addr, sa_len, &wszHostName,
-                          NI_MAXHOST, nil, 0, flags) == 0 {
-            content.append(String(decodingCString: &wszHostName,
-                                  as: UTF16.self))
-          }
-        }
-
-        lookup(&_addresses, NI_NUMERICHOST)
-        lookup(&_names, NI_NAMEREQD)
-        lookup(&_names, NI_NOFQDN | NI_NAMEREQD)
-
-        aiResult = aiInfo.ai_next
-      }
-
-      _resolved = true
-    }
-#elseif os(WASI) // WASI does not have getaddrinfo
-    if let info = _info {
-        _names = [info]
-        _resolved = true
-    }
-#else
-    if let info = _info {
-        var flags: Int32 = 0
-        switch (_type) {
-        case .name:
-            flags = AI_PASSIVE | AI_CANONNAME
-        case .address:
-            flags = AI_PASSIVE | AI_CANONNAME | AI_NUMERICHOST
-        case .current:
-            _resolveCurrent(withInfo: info)
-            return
-        }
-        var hints = addrinfo()
-        hints.ai_family = PF_UNSPEC
-#if os(macOS) || os(iOS) || os(Android) || os(OpenBSD) || canImport(Musl) || os(FreeBSD)
-        hints.ai_socktype = SOCK_STREAM
-#else
-        hints.ai_socktype = Int32(SOCK_STREAM.rawValue)
-#endif
-
-        hints.ai_flags = flags
-
-        var res0: UnsafeMutablePointer<addrinfo>? = nil
-        let r = getaddrinfo(info, nil, &hints, &res0)
-        defer {
-            freeaddrinfo(res0)
-        }
-        if r != 0 {
-            return
-        }
-        var res: UnsafeMutablePointer<addrinfo>? = res0
-        let host = UnsafeMutablePointer<Int8>.allocate(capacity: Int(NI_MAXHOST))
-        defer {
-            host.deallocate()
-        }
-        while res != nil {
-            let info = res!.pointee
-            let family = info.ai_family
-            if family != AF_INET && family != AF_INET6 {
-                res = info.ai_next
-                continue
+            let iResult = GetAddrInfoW(wszHost, wszPort, &aiHints, &pResult)
+            guard iResult == 0 else {
+                self.fail(
+                    SocketAddressError.UnknownHost(
+                        host: host,
+                        port: port,
+                        errorCode: Int(iResult),
+                        errorDescription: String(cString: gai_strerrorA(iResult))
+                    )
+                )
+                return
             }
-            let sa_len: socklen_t = socklen_t((family == AF_INET6) ? MemoryLayout<sockaddr_in6>.size : MemoryLayout<sockaddr_in>.size)
-            let lookupInfo = { (content: inout [String], flags: Int32) in
-#if os(OpenBSD) || os(FreeBSD)
-                let hostlen = size_t(NI_MAXHOST)
-#else
-                let hostlen = socklen_t(NI_MAXHOST)
-#endif
-                if getnameinfo(info.ai_addr, sa_len, host, hostlen, nil, 0, flags) == 0 {
-                    content.append(String(cString: host))
-                }
+
+            if let pResult = pResult {
+                self.parseAndPublishResults(pResult, host: host)
+                FreeAddrInfoW(pResult)
+            } else {
+                self.fail(SocketAddressError.unsupported)
             }
-            lookupInfo(&_addresses, NI_NUMERICHOST)
-            lookupInfo(&_names, NI_NAMEREQD)
-            lookupInfo(&_names, NI_NOFQDN|NI_NAMEREQD)
-            res = info.ai_next
         }
-        _resolved = true
     }
-#endif
+    #else
+    var info: UnsafeMutablePointer<addrinfo>?
+
+    var hint = addrinfo()
+    hint.ai_socktype = self.aiSocktype.rawValue
+    hint.ai_protocol = self.aiProtocol.rawValue
+    let rc = getaddrinfo(host, String(port), &hint, &info)
+    guard rc == 0 else {
+        self.fail(
+            SocketAddressError.UnknownHost(
+                host: host,
+                port: port,
+                errorCode: Int(rc),
+                errorDescription: String(cString: gai_strerror(rc))
+            )
+        )
+        return
+    }
+
+    if let info = info {
+        self.parseAndPublishResults(info, host: host)
+        freeaddrinfo(info)
+    } else {
+        // this is odd, getaddrinfo returned NULL
+        self.fail(SocketAddressError.unsupported)
+    }
+    #endif
 }
 ```
 
-With this proposal:
+With this proposal, there's one path:
 
 ```swift
-internal func _resolve() {
-    guard _resolved == false else { return }
-#if os(WASI) // WASI does not have getaddrinfo
-    if let info = _info {
-        _names = [info]
-        _resolved = true
+private func resolveBlocking(host: String, port: Int) {
+    let hints = SystemPackage.SocketAddress.ResolutionHints(
+        socketType: SocketDescriptor.ConnectionType(rawValue: self.aiSocktype.rawValue),
+        protocol: SocketDescriptor.ProtocolID(rawValue: self.aiProtocol.rawValue)
+    )
+    let results: [SystemPackage.SocketAddress.ResolvedAddress]
+    do throws(AddressResolutionError) {
+        results = try SystemPackage.SocketAddress.resolve(
+            hostname: host, service: String(port), hints: hints)
+    } catch {
+        self.fail(
+            SocketAddressError.UnknownHost(
+                host: host,
+                port: port,
+                errorCode: Int(error.rawValue),
+                errorDescription: error.description
+            )
+        )
+        return
     }
-#else
-    if let info = _info {
-        let flags: SocketAddress.ResolutionFlags
-        switch (_type) {
-        case .name:
-            flags = [.passive, .canonicalName]
-        case .address:
-            flags = [.passive, .canonicalName, .numericHost]
-        case .current:
-            _resolveCurrent(withInfo: info)
-            return
-        }
-        let hints = SocketAddress.ResolutionHints(socketType: .stream, flags: flags)
-        guard let results = try? SocketAddress.resolve(hostname: info, hints: hints) else { return }
-        for result in results where result.family == .ipv4 || result.family == .ipv6 {
-            let address = result.address
-            if let numeric = try? address.reverseLookup(flags: .numericHost) {
-                _addresses.append(numeric.hostname)
-            }
-            if let name = try? address.reverseLookup(flags: .nameRequired) {
-                _names.append(name.hostname)
-            }
-            if let name = try? address.reverseLookup(flags: [.noFullyQualified, .nameRequired]) {
-                _names.append(name.hostname)
-            }
-        }
-        _resolved = true
+
+    if results.isEmpty {
+        self.fail(SocketAddressError.unsupported)
+    } else {
+        self.parseAndPublishResults(results, host: host)
     }
-#endif
 }
 ```
 
-With `resolve` and `reverseLookup`, there's one code path on every platform: the results are copied out (no `freeaddrinfo`), and failures throw a typed error. The WASI branch stays, because WASI is out of scope for this series. swift-nio's resolver has the same split ([`GetaddrinfoResolver.swift:138-246`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L246), with its WinSDK imports at [39-49](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L39-L49)), as does its [`makeAddressResolvingHost`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L539-L613), which also calls `gai_strerrorA` on Windows.
+`resolve` copies the results into an array and frees the C list itself, so `parseAndPublishResults` loops over the array instead of walking an `addrinfo` or `ADDRINFOW` list, and its `CAddrInfo` typealias goes away, as do the file's Windows imports of `GetAddrInfoW`, `FreeAddrInfoW`, `gai_strerrorA` and `ADDRINFOW`. The error code NIO reports is unchanged; its text now comes from `AddressResolutionError.description`. (swift-nio has its own `SocketAddress`, so the module name qualifies System's here.)
 
-### Addresses as values
+### Address text
 
-Adopters reach into the C structs to compare or classify addresses, and the field names differ on Windows (`sin_addr.S_un.S_addr` rather than `sin_addr.s_addr`), so each access is wrapped in `#if`. With this proposal, addresses are values with their own equality and classification, the same on every platform.
+Platforms also disagree about address text. [swift-nio's `init(ipAddress:port:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L375-L456) tries `inet_pton` for IPv4 and then for IPv6. `inet_pton` doesn't accept a zone, such as the `%eth0` in `fe80::1%eth0`, so for a scoped address NIO calls `getaddrinfo` with `AI_NUMERICHOST` instead, and checks for two macOS behaviors described in its comments. On Windows, it rejects scoped addresses:
 
-[swift-nio's `isMulticast`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L722-L746) (excerpt):
+```swift
+public init(ipAddress: String, port: Int) throws {
+    self = try ipAddress.withCString {
+        do {
+            var ipv4Addr = in_addr()
+            try NIOBSDSocket.inet_pton(addressFamily: .inet, addressDescription: $0, address: &ipv4Addr)
+
+            var addr = sockaddr_in()
+            addr.sin_family = sa_family_t(NIOBSDSocket.AddressFamily.inet.rawValue)
+            addr.sin_port = in_port_t(port).bigEndian
+            addr.sin_addr = ipv4Addr
+
+            return .v4(.init(address: addr, host: ""))
+        } catch {
+            // If `inet_pton` fails as an IPv4 address, we will try as an
+            // IPv6 address.
+        }
+
+        // IPv6 addresses with scope IDs (e.g. "fe80::1%eth0") are not supported by
+        // inet_pton. Use getaddrinfo with AI_NUMERICHOST which handles %scope and
+        // properly sets sin6_scope_id.
+        if ipAddress.utf8.contains(UInt8(ascii: "%")) {
+            #if !os(Windows) && !os(WASI)
+            return try Self._parseScopedIPv6(ipAddress, port: port)
+            #else
+            throw SocketAddressError.failedToParseIPString(ipAddress)
+            #endif
+        }
+
+        do {
+            var ipv6Addr = in6_addr()
+            try NIOBSDSocket.inet_pton(addressFamily: .inet6, addressDescription: $0, address: &ipv6Addr)
+
+            var addr = sockaddr_in6()
+            addr.sin6_family = sa_family_t(NIOBSDSocket.AddressFamily.inet6.rawValue)
+            addr.sin6_port = in_port_t(port).bigEndian
+            addr.sin6_flowinfo = 0
+            addr.sin6_addr = ipv6Addr
+            addr.sin6_scope_id = 0
+            return .v6(.init(address: addr, host: ""))
+        } catch {
+            // If `inet_pton` fails as an IPv6 address (and has failed as an
+            // IPv4 address above), we will throw an error below.
+        }
+
+        throw SocketAddressError.failedToParseIPString(ipAddress)
+    }
+}
+
+#if !os(Windows) && !os(WASI)
+/// Parse a scoped IPv6 address (containing `%scope`) using `getaddrinfo` with `AI_NUMERICHOST`.
+private static func _parseScopedIPv6(_ ipAddress: String, port: Int) throws -> SocketAddress {
+    // Reject empty scope (e.g. "fe80::1%") before calling getaddrinfo, because
+    // some platforms (macOS) silently accept it with scope_id == 0.
+    guard let percentIndex = ipAddress.firstIndex(of: "%"),
+        ipAddress[ipAddress.index(after: percentIndex)...].isEmpty == false
+    else {
+        throw SocketAddressError.failedToParseIPString(ipAddress)
+    }
+
+    var hints = addrinfo()
+    hints.ai_family = AF_INET6
+    hints.ai_flags = AI_NUMERICHOST
+    var result: UnsafeMutablePointer<addrinfo>?
+    let status = getaddrinfo(ipAddress, String(port), &hints, &result)
+    defer { if result != nil { freeaddrinfo(result) } }
+    guard status == 0, let addrInfo = result, let ai_addr = addrInfo.pointee.ai_addr,
+        ai_addr.pointee.sa_family == sa_family_t(AF_INET6)
+    else {
+        throw SocketAddressError.failedToParseIPString(ipAddress)
+    }
+    let sockaddr = ai_addr.withMemoryRebound(to: sockaddr_in6.self, capacity: 1) { $0.pointee }
+
+    // On macOS, getaddrinfo can succeed even for nonexistent interface names,
+    // silently returning scope_id == 0. A valid scoped address must have a
+    // nonzero scope_id.
+    guard sockaddr.sin6_scope_id != 0 else {
+        throw SocketAddressError.failedToParseIPString(ipAddress)
+    }
+
+    return .v6(.init(address: sockaddr, host: ipAddress))
+}
+#endif
+```
+
+With this proposal, System parses the text, zone included, the same way on every platform:
+
+```swift
+public init(ipAddress: String, port: Int) throws {
+    if var v4 = SystemPackage.SocketAddress.IPv4(ipAddress, port: 0) {
+        v4.port = UInt16(port)
+        self = .v4(.init(address: v4.rawValue, host: ""))
+    } else if var v6 = SystemPackage.SocketAddress.IPv6(ipAddress, port: 0) {
+        v6.port = UInt16(port)
+        let isScoped = ipAddress.utf8.contains(UInt8(ascii: "%"))
+        self = .v6(.init(address: v6.rawValue, host: isScoped ? ipAddress : ""))
+    } else {
+        throw SocketAddressError.failedToParseIPString(ipAddress)
+    }
+}
+```
+
+Unlike NIO's code, this version accepts scoped addresses on Windows. Otherwise, the result differs from NIO's in two cases: System rejects leading zeros (`010.1.1.1`), which `inet_pton` accepts on Darwin, OpenBSD and Android, and it accepts the zone `%0`, which NIO rejects (see **Text forms**).
+
+### Address fields
+
+Reading an address's fields from Swift depends on how each platform's C struct imports. On Windows, `in_addr` holds the address in a union, so the field is `sin_addr.S_un.S_addr` rather than `sin_addr.s_addr`, and [swift-nio's `isMulticast`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L722-L746) has an `#if` around its IPv4 access (excerpt):
 
 ```swift
 case .v4(let v4Addr):
@@ -232,38 +260,28 @@ case .v6(let v6Addr):
     return withUnsafeBytes(of: &v6WireAddress) { $0[0] == 0xff }
 ```
 
-With this proposal:
+This proposal adds Swift-named members to the C structs, so code that keeps `sockaddr_in` and `sockaddr_in6` values, as NIO does, can ask the address directly:
 
 ```swift
 case .v4(let v4Addr):
-    return SystemPackage.SocketAddress.IPv4(rawValue: v4Addr.address).address.isMulticast
+    return v4Addr.address.address.isMulticast
 case .v6(let v6Addr):
-    return SystemPackage.SocketAddress.IPv6(rawValue: v6Addr.address).address.isMulticast
+    return v6Addr.address.address.isMulticast
 ```
 
-(swift-nio has its own `SocketAddress`, which shadows System's inside NIO, so the module name qualifies it here.) NIO's [`==`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) has the same `#if os(Windows)` at every `s_addr` access; `IPv4` and `IPv6` equality in this proposal compare the same fields NIO does.
-
-### Constants and builders
-
-The same goes for constants and builders:
-
-- swift-corelibs-foundation defines `INADDR_ANY` and `INADDR_LOOPBACK` itself where its modules don't import them ([`Port.swift:103-134`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L103-L134), shown in [SYS-0019](0019-socket-descriptor.md)). They become `SocketAddress.IPv4.Address.any` and `.loopback`.
-- Its `fileprivate` `sockaddr_in`/`sockaddr_in6` builders ([`Port.swift:185-304`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L185-L304)) become `IPv4(address:port:)` and the Swift-named members on the C structs, and its `inet_pton` calls ([`Port.swift:570`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L570), [`583`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/Foundation/Port.swift#L583)) become `IPv4.Address(_:)` and `IPv6.Address(_:)`.
-- swift-nio's [`init(ipAddress:port:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L375-L455) becomes `IPv4(_:port:)`/`IPv6(_:port:)`, and IPv6 zones work on Windows too (NIO [throws there](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L395-L399)).
-- swift-nio's [`init(unixDomainSocketPath:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L344-L363) becomes `Unix(FilePath(path))`.
-- swift-nio's [`if_nametoindex`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/Interfaces.swift#L179) calls become `NetworkInterface(named:)`.
+Here `v4Addr.address` is the `sockaddr_in` NIO stores, and `.address` on it is this proposal's `IPv4.Address`. [NIO's `==` and `hash(into:)`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketAddresses.swift#L618-L717) have the same `#if` around their `s_addr` accesses, and the `address` member removes it there too.
 
 ## Proposed solution
 
-We introduce `SocketAddress`, which holds any socket address (a `sockaddr_storage` plus its length), and three views of it, `SocketAddress.IPv4`, `IPv6` and `Unix`, each of which stores exactly its C struct. The host types `IPv4.Address` and `IPv6.Address` hold an address without a port; System parses and prints them itself, the same on every platform. `NetworkInterface` names a network interface by its index. `SocketAddress.resolve` and `reverseLookup` wrap `getaddrinfo` and `getnameinfo`, and throw `AddressResolutionError`.
+We introduce `SocketAddress`, which holds a socket address of any family, and three views of it: `SocketAddress.IPv4`, `IPv6` and `Unix`, which wrap `sockaddr_in`, `sockaddr_in6` and `sockaddr_un`. The host types `IPv4.Address` and `IPv6.Address` hold an address without a port. System parses and prints address text itself, so a string means the same address on every platform.
 
-Socket operations that take addresses come in [SYS-0021](0021-socket-operations.md).
+`SocketAddress.resolve` and `reverseLookup` call `getaddrinfo` and `getnameinfo`, copy the results into Swift values, and throw `AddressResolutionError`. `NetworkInterface` identifies a network interface by its index and looks up interfaces by name.
 
 ## Detailed design
 
 See the **Appendix** for a table of Swift API to C mappings.
 
-All types are `Sendable`. All API is `@_alwaysEmitIntoClient` over `@usableFromInline` internals, except the `description` and `debugDescription` properties, as in [SYS-0019](0019-socket-descriptor.md). New API is `@available(System 199, *)` until a release is assigned. Nothing in this pitch uses spans, so it sets no OS availability floor of its own.
+All types are `Sendable`. All API is `@_alwaysEmitIntoClient` over `@usableFromInline` internals, except the `description` and `debugDescription` properties, as in [SYS-0019](0019-socket-descriptor.md). New API is `@available(System 199, *)` until a release is assigned. Nothing in this proposal uses spans, so it sets no OS availability floor of its own.
 
 Entries with an unsafe type in their signature are written `@unsafe`. `withUnsafe*` methods and `init(unsafeUninitializedCapacity:)`, which hand out initialized, bounds-correct memory, are `@safe`.
 
@@ -281,7 +299,7 @@ Entries with an unsafe type in their signature are written `@unsafe`. `withUnsaf
 | `CInterop.InAddr` | `in_addr` | `IN_ADDR` |
 | `CInterop.In6Addr` | `in6_addr` | `IN6_ADDR` |
 
-`addrinfo`/`ADDRINFOW` stay internal: resolution copies its results out.
+`addrinfo` and `ADDRINFOW` get no alias, because resolution copies its results into Swift values.
 
 The scalar aliases (`SocketLength`, `AddressFamily`) follow released `CInterop`'s descriptive names, such as `DeviceID` for `dev_t`; the struct aliases, such as `SockAddr`, follow `CInterop.Stat`.
 
@@ -296,9 +314,10 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
   /// An empty address: length 0, family `.unspecified`.
   public init()
 
-  /// Copies `length` bytes from `address`; zero-fills the rest of the storage.
-  /// Doesn't validate the family or rewrite `sa_len`.
-  /// Precondition: `0 <= length <= capacity`.
+  /// Creates an address by copying `length` bytes from `address`.
+  ///
+  /// The rest of the storage is zero-filled. The family and `sa_len` are
+  /// neither checked nor rewritten. `length` must be in `0...capacity`.
   @unsafe
   public init(address: UnsafePointer<CInterop.SockAddr>, length: CInterop.SocketLength)
 
@@ -321,18 +340,21 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
     _ body: (UnsafePointer<CInterop.SockAddr>, CInterop.SocketLength) throws(E) -> R
   ) throws(E) -> R
 
-  /// Fills a new address from a C call. The storage is zeroed and `capacity`
-  /// is passed as the length; afterward the length is clamped to `0...capacity`.
-  /// A failed C call must throw.
+  /// Creates an address filled in by a C call.
+  ///
+  /// `body` receives zeroed storage and `capacity` as the length. Afterward,
+  /// the length is clamped to `0...capacity`. If the C call fails, `body` must throw.
   @safe
   public init<E: Error>(
     unsafeUninitializedCapacity body: (UnsafeMutablePointer<CInterop.SockAddr>, inout CInterop.SocketLength) throws(E) -> Void
   ) throws(E)
 
-  /// Edits the address in place: passes the current contents and length;
-  /// afterward the length is clamped to `0...capacity`. To receive an address
-  /// from a C call, use `init(unsafeUninitializedCapacity:)` instead: an empty
-  /// address passes length 0.
+  /// Calls `body` to edit the address in place.
+  ///
+  /// `body` receives the current contents and length. Afterward, the length is
+  /// clamped to `0...capacity`. To receive an address from a C call, use
+  /// `init(unsafeUninitializedCapacity:)` instead, because an empty address
+  /// passes a length of 0.
   @safe
   public mutating func withUnsafeMutablePointer<R, E: Error>(
     _ body: (UnsafeMutablePointer<CInterop.SockAddr>, inout CInterop.SocketLength) throws(E) -> R
@@ -341,19 +363,23 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
   /// Resets the address to empty.
   public mutating func clear()
 
-  /// `192.0.2.1:80`, `[2001:db8::1]:443`, a Unix path, `(unnamed)`, `(empty)`,
-  /// or `SocketAddress(family: 18, length: 20)`. Never performs I/O.
+  /// The address as text: `192.0.2.1:80`, `[2001:db8::1]:443`, a Unix path,
+  /// `(unnamed)`, `(empty)`, or `SocketAddress(family: 18, length: 20)`.
+  ///
+  /// Never performs I/O.
   public var description: String { get }
 }
 ```
 
-Notes:
+`SocketAddress` is `@frozen`, with the `sockaddr_storage` first and the length after it, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. It's larger on OpenBSD, where `sockaddr_storage` is 256 bytes.
 
-- **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. Larger on OpenBSD.
-- **Lengths:** `init(address:length:)` traps on a length outside `0...capacity`; `init(unsafeUninitializedCapacity:)` and `withUnsafeMutablePointer` clamp the length to `0...capacity`.
-- **`@safe` despite the label:** `init(unsafeUninitializedCapacity:)` zeroes the storage before calling `body` and clamps the length afterward, so nothing `body` does can leave the address holding uninitialized memory or a bad length. Writes through the pointer inside `body` still need `unsafe`. The standard library marks `String.init(unsafeUninitializedCapacity:initializingUTF8With:)` `@safe` for the same reason; `Array`'s counterpart stays unsafe because it can't check the count it's given.
-- **Equality and hashing:** `ipv4`, `ipv6` and `unix` families compare through their views' equality, so a kernel-returned address equals a user-built one even when `sin_zero`, `sa_len` or the stored length differ. Other families, and IP or Unix addresses whose view is `nil`, compare length and bytes in `0..<length`, skipping `sa_len`. Empty addresses are equal. `hash(into:)` hashes the same components.
-- **`description`:** IPv6 shows a numeric zone when the scope ID is nonzero (`[fe80::1%4]:80`). Linux abstract names print as `@name`, with non-printable bytes as `\xHH`.
+`init(address:length:)` traps on a length outside `0...capacity`. `init(unsafeUninitializedCapacity:)` and `withUnsafeMutablePointer` clamp the length to `0...capacity` instead.
+
+`init(unsafeUninitializedCapacity:)` is `@safe` despite the `unsafe` in its label. It zeroes the storage before calling `body` and clamps the length afterward, so nothing `body` does can leave the address holding uninitialized memory or a bad length. Writes through the pointer inside `body` still need `unsafe`. The standard library marks `String.init(unsafeUninitializedCapacity:initializingUTF8With:)` `@safe` for the same reason, while `Array`'s counterpart stays unsafe because it can't check the count it's given.
+
+Addresses of the `ipv4`, `ipv6` and `unix` families compare through their views' equality, so an address returned by the kernel equals one built in Swift even when `sin_zero`, `sa_len` or the stored length differ. Other families, and IP or Unix addresses whose view is `nil`, compare their length and the bytes in `0..<length`, skipping `sa_len`. Empty addresses are equal, and `hash(into:)` hashes the same components.
+
+In `description`, an IPv6 address shows a numeric zone when its scope ID is nonzero (`[fe80::1%4]:80`), and a Linux abstract name prints as `@name`, with non-printable bytes as `\xHH`.
 
 ### `SocketAddress.IPv4`
 
@@ -467,8 +493,10 @@ extension SocketAddress {
     /// The port, in host byte order.
     public var port: UInt16 { get set }
 
-    /// The low 20 bits of `sin6_flowinfo` (network order in the struct).
-    /// The setter keeps the other bits. Precondition: `value < 1 << 20`.
+    /// The flow label: the low 20 bits of `sin6_flowinfo`.
+    ///
+    /// The struct stores it in network byte order. Setting it keeps the other
+    /// bits of `sin6_flowinfo`. The value must be less than `1 << 20`.
     public var flowLabel: UInt32 { get set }
 
     /// `sin6_scope_id`: an interface index for link-local scope.
@@ -551,13 +579,15 @@ extension SocketAddress {
 }
 ```
 
-Notes:
+Each view stores only its C struct, so it has the struct's size and layout: `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
 
-- **Layout equivalence:** each type stores exactly its C struct, so `MemoryLayout<SocketAddress.IPv4>.size == MemoryLayout<sockaddr_in>.size`, and so on.
-- **`BitwiseCopyable`:** `IPv4` and `IPv4.Address` (on Unix) and `Unix` declare it, so they work with [SYS-0022](0022-socket-messages.md)'s `unsafeValue(as:)` and `appendMessage(_:value:)`. `IPv6` and `IPv6.Address` don't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` doesn't declare it either.
-- **`rawValue`:** on the socket address types (`IPv4`, `IPv6`, `Unix`) it follows `Stat`: public, mutable, not validated, so fields such as the port can be edited in place. The host `Address` types are plain values, and declare it with `let`.
-- **Ports** are in host byte order everywhere.
-- **Equality:** `IPv4` compares family, port and address, ignoring `sin_zero` and `sin_len`. `IPv6` is strict: family, port, the whole `sin6_flowinfo`, address and scope ID. The host `Address` types compare their bits. swift-nio uses the same semantics.
+On Unix, `IPv4` and `IPv4.Address` are `BitwiseCopyable`, and `Unix` is on every platform, so they work with [SYS-0022](0022-socket-messages.md)'s `unsafeValue(as:)` and `appendMessage(_:value:)`. `IPv6` and `IPv6.Address` aren't: `in6_addr`'s only field is a C union on every platform, and Swift doesn't infer `BitwiseCopyable` for imported unions or for structs that contain one. Windows `IN_ADDR` holds its address in a union too, so on Windows `IPv4` and `IPv4.Address` aren't `BitwiseCopyable` either.
+
+On the socket address types (`IPv4`, `IPv6` and `Unix`), `rawValue` follows `Stat`: it's public, mutable and not validated, so fields such as the port can be edited in place. The host `Address` types are plain values, and declare it with `let`.
+
+Ports are in host byte order everywhere.
+
+`IPv4` equality compares the family, port and address, and ignores `sin_zero` and `sin_len`. `IPv6` equality is strict: it compares the family, port, the whole `sin6_flowinfo`, the address and the scope ID. The host `Address` types compare their bits. swift-nio's equality compares the same fields.
 
 ### Swift-named members on the C structs
 
@@ -592,8 +622,9 @@ extension CInterop.SockAddrStorage {
 }
 ```
 
-- Each member has the same name, type and semantics as the wrapper's member, and the wrapper's member is implemented by it.
-- Not added: members on `in_addr`/`in6_addr` (use `IPv4.Address(rawValue:)`), and a settable `path` on `sockaddr_un` (setting can fail; use `SocketAddress.Unix`).
+Each member has the same name, type and meaning as the view's member, which is implemented with it, so `x.port` means the same thing whether `x` is a `SocketAddress.IPv4` or a `sockaddr_in`.
+
+There are no members on `in_addr` or `in6_addr`; use `IPv4.Address(rawValue:)` and `IPv6.Address(rawValue:)`. `path` on `sockaddr_un` is get-only, because setting a path can fail. Use `SocketAddress.Unix` to build one.
 
 ### `SocketAddress.Unix`
 
@@ -607,9 +638,10 @@ extension SocketAddress {
     public var rawValue: CInterop.SockAddrUn
     public init(rawValue: CInterop.SockAddrUn)
 
-    /// `nil` if the path's byte count exceeds `maxPathLength`, or on Windows
-    /// if the path can't be encoded as UTF-8;
-    /// an empty path gives `.unnamed`.
+    /// Creates an address for `path`.
+    ///
+    /// Returns `nil` if the path's byte count exceeds `maxPathLength`, or, on
+    /// Windows, if the path can't be encoded as UTF-8. An empty path gives `.unnamed`.
     public init?(_ path: FilePath)
 
     /// The `sun_path` capacity minus one: 103 on Darwin and the BSDs,
@@ -631,13 +663,15 @@ extension SocketAddress {
 }
 ```
 
-Notes:
+`maxPathLength` leaves room for a NUL, so every address System builds is NUL-terminated inside `sun_path`. OpenBSD rejects a full 104-byte path, and FreeBSD rejects one when the length counts the NUL, as System's lengths do. swift-nio's limit is 103 on every platform. Reading accepts longer, unterminated paths returned by the kernel.
 
-- **`maxPathLength`:** every address System builds is NUL-terminated inside `sun_path`. OpenBSD rejects a full 104-byte path, and FreeBSD rejects one when the length counts the NUL, as System's lengths do. swift-nio's limit is 103 on every platform. Reading accepts longer, unterminated kernel-returned paths.
-- **Unnamed:** binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD (Windows doesn't autobind; see **Windows**).
-- **Linux abstract names:** not representable by `Unix`; `SocketAddress` holds them losslessly and `SocketAddress.unix` returns `nil` for them (see **Future directions**).
-- **Equality:** `sun_family` plus the `sun_path` bytes up to the first NUL or the capacity; `sun_len` and bytes after the NUL are ignored (swift-nio's rule; Darwin's `getsockname` returns the bytes the binder passed).
-- **Path encoding:** on Unix, `FilePath`'s bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate. Reading `path` decodes `sun_path` as UTF-8, replacing invalid bytes with U+FFFD.
+Binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD. Windows doesn't autobind (see **Windows**).
+
+`Unix` can't represent a Linux abstract name. `SocketAddress` holds one losslessly, and its `unix` property returns `nil` for it (see **Future directions**).
+
+Two `Unix` addresses are equal when their `sun_family` and their `sun_path` bytes up to the first NUL or the capacity match; `sun_len` and any bytes after the NUL are ignored. This is swift-nio's rule. It matters on Darwin, where `getsockname` returns the bytes the binder passed, including any after the NUL.
+
+On Unix, the path's bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate, and reading `path` decodes `sun_path` as UTF-8, replacing invalid bytes with U+FFFD.
 
 ### Conversions
 
@@ -664,8 +698,9 @@ extension SocketAddress {
 }
 ```
 
-- Abstract names (`length > offsetof(sun_path)` and `sun_path[0] == 0`) are detected on Linux and Android only. The BSDs and Darwin return a 16-byte `sun_noname` (family `AF_UNIX`, empty path) that reads as unnamed.
-- `unix` copies `MemoryLayout<sockaddr_un>.size` bytes, never `length` bytes (Linux reports 111 for a 108-byte path).
+Abstract names (a length beyond `offsetof(sun_path)` and a `sun_path` that starts with a NUL) are detected only on Linux and Android. For an unnamed peer, Darwin and the BSDs return a 16-byte `sun_noname`, with family `AF_UNIX` and an empty path, and it reads as unnamed.
+
+`unix` copies `MemoryLayout<sockaddr_un>.size` bytes, never `length` bytes, because Linux reports a length of 111 for a 108-byte path.
 
 ### Text forms
 
@@ -681,7 +716,6 @@ System parses and prints addresses itself, in Swift, without `inet_pton`, `inet_
 | `IPv6.init?(_:port:)` | an `IPv6.Address` string, optionally followed by `%zone` (RFC 4007 section 11). A decimal zone is the scope ID (at most `UInt32.max`). Any other zone is an interface name, looked up with `NetworkInterface(named:)`; `nil` if not found. An empty zone is rejected. | `getaddrinfo(AI_NUMERICHOST)` with a zone |
 | `IPv4.description`, `IPv6.description`, `SocketAddress.description` | as in **`SocketAddress`** (zone always numeric) | |
 
-
 There's no `ExpressibleByStringLiteral` in this proposal; see **Future directions**.
 
 ### `NetworkInterface`
@@ -695,30 +729,35 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
   public init(rawValue: UInt32)
 
   /// Looks up an interface by its name, a C string passed unchanged.
-  /// `nil` when the lookup returns 0, or without a lookup when the name is
-  /// `IF_NAMESIZE` bytes or longer.
+  ///
+  /// Returns `nil` when the lookup returns 0. A name of `IF_NAMESIZE` bytes or
+  /// longer returns `nil` without a lookup.
   ///
   /// The corresponding C function is `if_nametoindex`.
   public init?(named name: UnsafePointer<CChar>)
 
   /// Looks up an interface by its name.
-  /// `nil` when the lookup fails, or without a lookup when the name contains a
-  /// NUL or, on Unix, its UTF-8 count is at least `IF_NAMESIZE`.
+  ///
+  /// Returns `nil` when the lookup fails. A name that contains a NUL, or on Unix
+  /// a name whose UTF-8 count is at least `IF_NAMESIZE`, returns `nil` without a lookup.
   ///
   /// The corresponding C function is `if_nametoindex` (Windows:
   /// `ConvertInterfaceNameToLuidW`, then `ConvertInterfaceLuidToIndex`).
   public init?(named name: String)
 
-  /// Calls `body` with the interface's name as a C string; `nil` when the
-  /// lookup fails.
+  /// Calls `body` with the interface's name as a C string.
+  ///
+  /// Returns `nil` when the lookup fails.
   ///
   /// The corresponding C function is `if_indextoname`.
   public func withName<Result, E: Error>(
     _ body: (UnsafePointer<CChar>) throws(E) -> Result
   ) throws(E) -> Result?
 
-  /// The interface's name; `nil` when the lookup fails or the name isn't
-  /// valid UTF-8 (on Windows, valid UTF-16).
+  /// The interface's name.
+  ///
+  /// Returns `nil` when the lookup fails or the name isn't valid UTF-8 (on
+  /// Windows, valid UTF-16).
   ///
   /// The corresponding C function is `if_indextoname` (Windows:
   /// `ConvertInterfaceIndexToLuid`, then `ConvertInterfaceLuidToNameW`).
@@ -729,12 +768,13 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
 }
 ```
 
-- **Why it's here:** IPv6 zone text needs it, and the socket options pitch's multicast accessors ([SYS-0023](0023-socket-options.md)) take it. IPv4 multicast uses interface indices too, so it isn't a method on `IPv6`.
-- **Optional, not throwing:** Windows `if_nametoindex` documents that "it is not possible to determine an error code". On Linux, glibc and musl open a socket for `ioctl(SIOCGIFINDEX)`, so 0 can mean `EMFILE` as well as "no such interface". The doc says so. The Windows `String` forms could report errors, but return `nil` like the other forms.
-- **Names:** the C-string forms pass bytes unchanged, as `FilePath(platformString:)` does; the `String` forms are conveniences over them. On Windows the C-string forms take the active code page, so the `String` forms call the wide-character functions `ConvertInterfaceNameToLuidW` and `ConvertInterfaceLuidToNameW` instead; Microsoft says the ConvertInterface functions are preferred over `if_nametoindex` and `if_indextoname`. `name()` returns `nil` rather than repairing invalid text, because a repaired name wouldn't find the same interface again.
-- **Name check:** musl copies the name with an unterminated `strncpy` and the kernel cuts it at 15 bytes, so a long name could match a different interface. glibc already rejects it. On Windows, `ConvertInterfaceNameToLuidW` rejects overlong names itself, so the `String` form checks only for a NUL there.
-- **Android:** available at every API level.
+`NetworkInterface` is in this proposal because IPv6 zone text needs it, and [SYS-0023](0023-socket-options.md)'s multicast accessors take it. IPv4 multicast uses interface indices too, so it's a type of its own rather than a method on `IPv6`.
 
+The lookups return optionals instead of throwing, because the C functions can't reliably say why they failed. Windows `if_nametoindex` documents that "it is not possible to determine an error code", and on Linux, glibc and musl open a socket for `ioctl(SIOCGIFINDEX)`, so 0 can mean `EMFILE` as well as "no such interface". The Windows `String` forms could report errors, but return `nil` like the other forms.
+
+The C-string forms pass bytes unchanged, as `FilePath(platformString:)` does, and the `String` forms are conveniences over them. On Windows the C-string forms take the active code page, so the `String` forms call the wide-character `ConvertInterfaceNameToLuidW` and `ConvertInterfaceLuidToNameW` instead, which Microsoft says are preferred over `if_nametoindex` and `if_indextoname`. `name()` returns `nil` rather than repairing invalid text, because a repaired name wouldn't find the same interface again.
+
+`init?(named:)` checks the name's length before calling `if_nametoindex`. musl copies the name with an unterminated `strncpy`, and the kernel cuts it at 15 bytes, so a long name could match a different interface. glibc already rejects it. On Windows, `ConvertInterfaceNameToLuidW` rejects overlong names itself, so the `String` form checks only for a NUL there.
 
 ### Name resolution
 
@@ -809,14 +849,18 @@ extension SocketAddress {
                 canonicalName: String? = nil)
   }
 
-  /// Resolves a host name and service. Blocks the calling thread.
+  /// Resolves a host name and service.
+  ///
+  /// Blocks the calling thread.
   ///
   /// The corresponding C function is `getaddrinfo`.
   public static func resolve(hostname: String? = nil, service: String? = nil,
                              hints: ResolutionHints = ResolutionHints())
     throws(AddressResolutionError) -> [ResolvedAddress]
 
-  /// Passes the port as a numeric service, adding `.numericService` where it is
+  /// Resolves a host name and port.
+  ///
+  /// Passes the port as a numeric service, adding `.numericService` where it's
   /// available. Blocks the calling thread.
   ///
   /// The corresponding C function is `getaddrinfo`.
@@ -856,7 +900,9 @@ extension SocketAddress {
     public init(hostname: String, service: String)
   }
 
-  /// Looks up the host and service names for this address. Blocks the calling thread.
+  /// Looks up the host and service names for this address.
+  ///
+  /// Blocks the calling thread.
   ///
   /// The corresponding C function is `getnameinfo`.
   public func reverseLookup(flags: ReverseResolutionFlags = [])
@@ -864,17 +910,19 @@ extension SocketAddress {
 }
 ```
 
-Notes:
+`resolve` returns an owning array. System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW` on Windows) before returning, whether the lookup succeeded or failed, so no C memory escapes.
 
-- **Results are an owning array.** System copies each `addrinfo` entry into a `ResolvedAddress`, then calls `freeaddrinfo` (`FreeAddrInfoW`) before returning, on success and failure alike. No C memory escapes.
-- **Strings:** Unix passes `hostname` and `service` as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` containing a NUL throws `.unknownName` before any lookup.
-- **Buffers:** `reverseLookup` always requests both host and service, into 1025- and 32-byte buffers (`NI_MAXHOST`, `NI_MAXSERV`; musl and OpenBSD define smaller maxima). The `size_t` buffer lengths of bionic, FreeBSD and OpenBSD are hidden. `reverseLookup` returns non-optional strings: without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
-- **Text out:** `hostname`, `service` and `canonicalName` are decoded from the C library's bytes as UTF-8 (on Windows, from wide strings), and invalid text is replaced with U+FFFD, as swift-corelibs-foundation's `Host` does today. `NetworkInterface.name()` is the exception, for the reason given there.
-- **Length:** for `.ipv4` and `.ipv6`, `reverseLookup` passes `sizeof(sockaddr_in)` or `sizeof(sockaddr_in6)`, not `length`, because OpenBSD's `getnameinfo` fails with `EAI_FAIL` for any other length.
-- **Empty flags differ on Darwin:** Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses for a name that has no IPv6 address, on Darwin only. glibc, musl, Android, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes Darwin's `AI_UNUSABLE` through `ResolutionFlags(rawValue:)`. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
-- **Blocking:** both calls block, possibly for seconds, and can't be cancelled. They're thread-safe. They take no `retryOnInterrupt`, because they don't fail with `EINTR`. Run them off latency-sensitive threads (swift-nio offloads to a dispatch queue).
+On Unix, `hostname` and `service` are passed as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` that contains a NUL throws `.unknownName` before any lookup.
 
-`ReverseResolutionFlags` pairs with `ResolutionFlags`, so the two flag sets read as one family.
+`reverseLookup` always asks for both the host and the service, into buffers of 1025 and 32 bytes (`NI_MAXHOST` and `NI_MAXSERV`; musl and OpenBSD define smaller maxima), and hides the `size_t` buffer lengths of bionic, FreeBSD and OpenBSD. Its strings are non-optional, because without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
+
+`hostname`, `service` and `canonicalName` are decoded from the C library's bytes as UTF-8 (on Windows, from wide strings), and invalid text is replaced with U+FFFD, as swift-corelibs-foundation's `Host` does today. `NetworkInterface.name()` is the exception, for the reason given there.
+
+For `.ipv4` and `.ipv6`, `reverseLookup` passes `sizeof(sockaddr_in)` or `sizeof(sockaddr_in6)` rather than `length`, because OpenBSD's `getnameinfo` fails with `EAI_FAIL` for any other length.
+
+Empty flags mean something different on Darwin. Darwin treats `ai_flags == 0` as `AI_DEFAULT` (`AI_V4MAPPED_CFG | AI_ADDRCONFIG`), so `family: .ipv6, flags: []` returns IPv4-mapped addresses for a name that has no IPv6 address, on Darwin only. glibc, musl, Android, the BSDs and Windows treat it as no flags. `resolve(hostname:service:hints:)` passes `flags.rawValue` unchanged and documents the difference. On Darwin, a caller who wants no defaults passes Darwin's `AI_UNUSABLE` through `ResolutionFlags(rawValue:)`. `resolve(hostname:port:)` sends `AI_DEFAULT | AI_NUMERICSERV` on Darwin when `hints.flags` is empty, so both forms get the same defaults.
+
+Both calls block, possibly for seconds, and can't be cancelled. They're thread-safe, and they take no `retryOnInterrupt`, because they don't fail with `EINTR`. Callers should run them off latency-sensitive threads; swift-nio offloads them to a dispatch queue.
 
 ### `AddressResolutionError`
 
@@ -958,12 +1006,11 @@ public struct AddressResolutionError: RawRepresentable, Error, Sendable, Hashabl
 
 On Windows, `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)) has the lookup codes, so `catch AddressResolutionError.unknownName` compiles and matches on every platform: `addressFamilyNotSupported`, `socketTypeNotSupported`, `temporaryFailure` (`WSATRY_AGAIN`), `invalidFlags` (`WSAEINVAL`), `nonRecoverableFailure` (`WSANO_RECOVERY`), `noMemory` (`WSA_NOT_ENOUGH_MEMORY`), `noAddress` (`WSANO_DATA`), `unknownName` (`WSAHOST_NOT_FOUND`), `serviceNotSupported` (`WSATYPE_NOT_FOUND`).
 
-Notes:
+`AddressResolutionError` is its own type, separate from `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
 
-- **Separate types:** `AddressResolutionError` is its own type, separate from `Errno`. System sets `errno` to 0 before the call, so an `EAI_SYSTEM` that leaves it at 0 keeps `systemError == nil`.
-- **Equality, hashing and coding** use `rawValue` and `systemError`, and are written explicitly: the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
-- **Darwin:** the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL` and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS` (unknown flags are ignored). Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
-- **`description`:** `gai_strerror` on Unix.
+Equality, hashing and coding use both `rawValue` and `systemError`, and are written explicitly, because the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
+
+On Darwin, the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL`, and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS`, because it ignores unknown flags. Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
 
 ### Descriptions
 
@@ -971,42 +1018,40 @@ Notes:
 
 ## Windows
 
-Windows ships with the same API as Unix in this proposal. The differences are underneath it.
+Winsock's address structs and resolver functions follow the BSD ones closely, and this proposal gives Windows the same API as Unix. The differences that matter to code using it:
 
 Addresses:
 
-- Every type maps one-to-one onto a Winsock struct. `SocketAddress` stores `SOCKADDR_STORAGE` (128 bytes); the family is a 16-bit `ADDRESS_FAMILY`; there's no `sa_len`.
-- `in_addr` holds its address in a union (`S_un.S_addr`), `in6_addr` in `u.Byte`/`u.Word`, and `sin6_scope_id` is in an anonymous union with `SCOPE_ID`. The members in this pitch hide all of it; swift-nio needs `#if os(Windows)` at every `s_addr` access today.
-- `sockaddr_un` comes from `afunix.h`. `AF_UNIX` needs Windows 10 version 1803 or later, stream sockets only. Same 108-byte `sun_path`, no `sun_len`.
-- `AF_UNIX` on Windows doesn't autobind. Microsoft says it accepts abstract addresses; System detects abstract names only on Linux and Android, so on Windows `SocketAddress.unix` reads one as unnamed.
+- Each type wraps the matching Winsock struct. There's no `sa_len`, and the family is a 16-bit `ADDRESS_FAMILY`.
+- The address fields of `in_addr` and `in6_addr`, and `sin6_scope_id`, sit inside unions (`S_un.S_addr`, `u.Byte`, and an anonymous union with `SCOPE_ID`). The members in this proposal read and write them without an `#if`.
+- Unix-domain sockets need Windows 10 version 1803 or later, and support only stream sockets. `sun_path` holds 108 bytes, as on Linux.
+- Windows doesn't autobind an unnamed Unix-domain socket. Microsoft says Windows accepts abstract addresses, but System detects them only on Linux and Android, so on Windows `SocketAddress.unix` reads one as unnamed.
 
 Text forms:
 
-- The same Swift code runs: no `InetPtonW`, no `ws2_32`, no `WSAStartup`.
-- An interface-name zone is looked up with `NetworkInterface(named:)`, which takes the NDIS interface name (such as `ethernet_32768`), not the friendly name. Windows displays numeric zones (`fe80::1%12`); System prints and accepts them.
+- Parsing and printing run the same Swift code as on Unix, with no `InetPtonW` and no `WSAStartup`.
+- A zone that names an interface takes its NDIS name, such as `ethernet_32768`, not its friendly name, such as "Ethernet". Windows itself shows numeric zones (`fe80::1%12`), which System prints and accepts.
 
 Interfaces:
 
-- The C-string forms call `if_nametoindex`/`if_indextoname`, which take names in the active code page, not UTF-8.
-- The `String` forms call the wide-character functions: `ConvertInterfaceNameToLuidW` then `ConvertInterfaceLuidToIndex`, and `ConvertInterfaceIndexToLuid` then `ConvertInterfaceLuidToNameW`. They accept the same names as the C-string forms.
-- `withName(_:)` uses a 257-byte buffer and `name()` a 257-character wide one: `IF_NAMESIZE` is 256, "without the terminating NULL". Unix uses 16.
+- The C-string forms of `NetworkInterface` call `if_nametoindex` and `if_indextoname`, which take names in the active code page, not UTF-8. The `String` forms call the wide-character functions instead, and accept the same names (see **`NetworkInterface`**).
 
 Resolution:
 
-- `resolve` and `reverseLookup` call the wide-character `GetAddrInfoW` and `GetNameInfoW`. swift-nio calls `GetAddrInfoW`, and swift-corelibs-foundation calls both. The ANSI `getaddrinfo` would use the active code page.
-- On Windows 8 and later, `GetAddrInfoW` encodes a non-ASCII `hostname` with IDN (Punycode) by default; on Unix the UTF-8 bytes are passed unchanged.
-- Both calls first run System's lazy, once-per-process `WSAStartup` ([SYS-0019](0019-socket-descriptor.md)), since `GetAddrInfoW` otherwise fails with `WSANOTINITIALISED`. System never calls `WSACleanup`. A startup failure throws from the call.
-- `numericService` is unavailable: Microsoft providers don't support `AI_NUMERICSERV`, and a numeric service string works without it.
+- `resolve` and `reverseLookup` call the wide-character `GetAddrInfoW` and `GetNameInfoW`, as swift-nio and swift-corelibs-foundation do, because the ANSI `getaddrinfo` uses the active code page.
+- `GetAddrInfoW` encodes a non-ASCII host name with IDN (Punycode) by default, while on Unix the UTF-8 bytes are passed unchanged.
+- Both calls first run System's once-per-process `WSAStartup` ([SYS-0019](0019-socket-descriptor.md)), because `GetAddrInfoW` otherwise fails with `WSANOTINITIALISED`. A startup failure throws from the call.
+- `numericService` is unavailable: Microsoft's providers don't support `AI_NUMERICSERV`, and a numeric service string works without it.
 
 Errors:
 
-- `AddressResolutionError` is `Win32.SocketError`: the `EAI_*` codes are Winsock codes, and the calls' other failures (`WSANOTINITIALISED`, a `WSAStartup` failure) are too.
-- `description` uses `FormatMessageW`, never `gai_strerrorA`, which Microsoft documents as not thread-safe.
+- `AddressResolutionError` is `Win32.SocketError`: the `EAI_*` codes are Winsock codes, and so are the calls' other failures, such as `WSANOTINITIALISED`.
+- `description` uses `FormatMessageW`, not `gai_strerrorA`, which Microsoft documents as not thread-safe.
 - `.system`, `.bufferOverflow`, `systemError` and `init(systemError:)` are Unix only.
 
 ## Source compatibility
 
-This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it (`NIOCore.SocketAddress`); none of the adopter code cited here does.
+This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases and members on the imported C structs (`sockaddr_in`, `sockaddr_in6`, `sockaddr_un`, `sockaddr`, `sockaddr_storage`). A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it, as `NIOCore.SocketAddress` or `SystemPackage.SocketAddress`. Inside NIO's own modules, NIO's `SocketAddress` shadows System's, so NIO code keeps compiling.
 
 ## ABI compatibility
 
@@ -1020,75 +1065,94 @@ Some resolution flags exist only on some platforms (see **Platform availability*
 
 ## Future directions
 
-- **String literals for IP addresses:** `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. One constraint: an IPv6 literal accepts only a numeric zone, so a literal never looks up an interface. Adding the conformance later is compatible.
-- **Linux abstract Unix names:** `SocketAddress` already holds them losslessly; a later addition such as `SocketAddress(unixAbstractName:)` or `isUnixAbstract` is purely additive.
-- **Network interfaces and host name:** enumeration (`getifaddrs`, `GetAdaptersAddresses`), interface flags, link-layer addresses and `gethostname`. Windows models enumeration differently (adapters with address lists), Android gates `getifaddrs` at API 24, and `gethostname` has three Windows mappings with different results.
-- **`Codable`** on the address types: adding it later is compatible (`Stat` isn't `Codable` either).
-- **Skipping the host or service in `reverseLookup`** (saves an `/etc/services` lookup): additive later.
-- **vsock and Hyper-V addresses:** not planned for now.
+- **String literals for IP addresses**, such as `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. An IPv6 literal would accept only a numeric zone, so that a literal never looks up an interface. Adding the conformance later is compatible.
+- **Linux abstract names** for Unix-domain sockets. `SocketAddress` already holds them losslessly, so an addition such as `SocketAddress(unixAbstractName:)` or `isUnixAbstract` would be purely additive.
+- **Enumerating network interfaces** (`getifaddrs`, `GetAdaptersAddresses`), with their flags and link-layer addresses, and **the host name** (`gethostname`). Windows models enumeration differently, as adapters with address lists, and Android has `getifaddrs` only from API 24.
+- **`Codable` address types.** `Stat` isn't `Codable` either, and adding the conformance later is compatible.
+- **Skipping the host or the service in `reverseLookup`**, which would save a lookup in `/etc/services` when only the host name is wanted.
+- **vsock and Hyper-V socket addresses**, which this proposal doesn't cover.
 
 ## Alternatives considered
 
-Address design:
+### Names
 
-- **An enum `SocketAddress` (`.ipv4`, `.ipv6`, `.unix`):** a struct wraps `sockaddr_storage` directly and handles platform-specific and unknown families.
-- **Separate top-level types per family:** every operation taking an address would need overloads, and `accept` returns an address of unknown family.
-- **Exposing the C structs only:** it keeps byte order, structure initialization and lengths in user code.
-- **Typealiasing the views to the C structs:** it needs retroactive conformances on imported types, and `IPv4()` would zero-initialize with the wrong family.
-- **Views only, with no Swift-named members on the C structs:** adopters that keep C structs (swift-nio, swift-corelibs-foundation) want the same vocabulary on them.
-- **A separate `SocketAddress.Family` type over `sa_family_t`:** it duplicates `Domain`'s values, needs conversions at every resolve-then-open, and has a per-platform width.
-- **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. System keeps it, because it's the plain name for the concept.
-- **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and the `Foundation` module has a `Host` class; `IPv4Address` clashes with Network.framework.
-- **`IPv6` equality on address and port only:** the scope ID matters for link-local routing.
-- **`Unix.maxPathLength` of 104 or 108:** OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
-- **Adding Linux abstract names to `Unix` now:** `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.
-- **`withUnsafePointer` only:** a mutable twin allows in-place edits, and `init(unsafeUninitializedCapacity:)` fills from a C call.
-- **`Codable` address types:** left out, as `Stat` isn't; adding it later is compatible.
+We'd especially like feedback on these names:
 
-Text forms:
+- `ReverseResolutionFlags`, the flags for `reverseLookup`. `ReverseLookupFlags` would match the method's name. `ReverseResolutionFlags` pairs with `ResolutionFlags` instead, so the two flag types read as a family, and at call sites the type name is usually inferred. Renaming the method to `reverseResolve`, with a `ReverseResolutionResult`, would also make the names match, but changes more of them.
+- `ResolutionFlags.v4Mapped`, named after `AI_V4MAPPED`. `ipv4Mapped` would match `IPv6.Address.ipv4Mapped` instead.
+- `SocketAddress`. `NIOCore.SocketAddress` is also public, so a file that imports both modules has to qualify the name. This proposal keeps `SocketAddress`, because it's the plain name for the concept.
 
-- **Wrapping `inet_pton`/`inet_ntop`:** results differ by platform (leading zeros, dotted forms, zone handling).
-- **Accepting `inet_aton` forms (`127.1`, hex, octal):** it's a known hazard and not what `inet_pton` accepts.
-- **Accepting leading zeros (`010.1.1.1`):** Darwin, OpenBSD and Android accept it while glibc, musl and FreeBSD reject it, so System rejects it and every accepted string means the same address everywhere.
-- **Printing interface names for zones in `description`:** `description` would do I/O and differ by host.
-- **An `addressString` property:** `address.description` already gives the text, printed by System per RFC 5952.
-- **`ExpressibleByStringLiteral` now:** deferred to **Future directions**.
+We named the host types `Address`, nested in each view (`ipv4.address`), rather than `Host`, which reads like a host name and is also a class in the `Foundation` module, or a top-level `IPv4Address`, which Network.framework already uses.
 
-Interfaces:
+`AddressResolutionError`'s members describe the failure in words, as `Errno`'s do, rather than following C (`noName`, `noData`, `badFlags`). On Windows, `EAI_FAMILY` and `EAI_SOCKTYPE` are the same codes as `WSAEAFNOSUPPORT` and `WSAESOCKTNOSUPPORT`, which `Win32.SocketError` already names `addressFamilyNotSupported` and `socketTypeNotSupported`, and `noData` would collide with `Errno.noData`.
 
-- **Throwing interface lookups:** Windows `if_nametoindex` can't report an error and a Linux 0 can mean `EMFILE`.
-- **Passing long names to `if_nametoindex`:** musl copies with an unterminated `strncpy` and the kernel cuts at 15 bytes, so a long name can match a different interface. `init?(named:)` returns `nil` first.
-- **ANSI or ASCII-only `String` forms on Windows:** System uses the wide-character functions instead. The ANSI functions use the active code page. ASCII only would rely on Windows' generated interface names staying ASCII, which nothing documents.
-- **Interface enumeration (`getifaddrs`) in this pitch:** deferred; Android gates `getifaddrs` at API 24 and Windows needs `GetAdaptersAddresses`.
+The scalar `CInterop` aliases are `SocketLength` and `AddressFamily`, following released `CInterop`'s descriptive names, rather than the C-style `SockLen` and `SAFamily`. Like the rest of released System, this proposal has no `get` prefixes (`NetworkInterface.name()`, not `getName()`).
 
-Resolution:
+### One `SocketAddress` with views
 
-- **A noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`:** it adds complexity with no measured need and brings back the C lifetime (`ADDRINFOW` also differs on Windows).
-- **Returning `(addresses, canonicalName)`:** System puts `canonicalName` on the first result, where POSIX puts it.
-- **Optional `hostname`/`service` in `ReverseLookupResult`:** non-optional, because `getnameinfo` always fills both.
-- **`nil` or an error for invalid text in `hostname`, `service` or `canonicalName`:** callers repair it today (`String(cString:)`, `String(decodingCString:as:)`), and a failure would make the common case harder for text that is rarely invalid.
-- **`NI_NUMERICSCOPE`:** left out; glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
-- **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** the raw `resolve` keeps each platform's C behavior.
-- **Passing a hostname with an embedded NUL to `getaddrinfo`:** C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
-- **ANSI `getaddrinfo` on Windows:** System uses `GetAddrInfoW` instead, because the ANSI form uses the active code page, so non-ASCII names depend on the system locale.
-- **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. System uses `ReverseResolutionFlags` instead, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
-- **`reverseResolve` and `ReverseResolutionResult`:** renaming the call to match the flags. It would change more names for the same consistency.
-- **`ResolutionFlags.ipv4Mapped`,** matching `IPv6.Address.ipv4Mapped`: System uses `v4Mapped` instead, after `AI_V4MAPPED`.
-- **No public initializers on the result types:** tests and mock resolvers need to build results.
+We considered making `SocketAddress` an enum with `.ipv4`, `.ipv6` and `.unix` cases. A struct over `sockaddr_storage` can also hold the families an enum wouldn't name: platform-specific ones, and ones System doesn't know. Separate top-level types per family would need overloads of every operation that takes an address, and `accept` returns an address whose family isn't known in advance.
 
-Errors:
+We also considered exposing only the C structs, which leaves byte order, initialization and lengths in user code, and typealiasing the views to the C structs, which needs retroactive conformances on imported types and would make `IPv4()` a zero-initialized struct with the wrong family. A separate `SocketAddress.Family` type over `sa_family_t` would duplicate `Domain`'s values, need a conversion at every resolve-then-open, and have a different width on different platforms.
 
-- **A struct with `code` and `message`:** System uses a per-platform typealias instead, following `SocketError` and `Errno`'s `rawValue` shape.
-- **One struct on all platforms:** on Windows it would duplicate `Win32.SocketError` for values that are Winsock codes.
-- **Throwing `Errno` for `EAI_SYSTEM`:** typed throws needs one type, and converting would mix error domains.
-- **An enum with an associated `Errno`:** it isn't `RawRepresentable` and can't hold unknown codes without a catch-all case.
-- **C-like member names (`noName`, `noData`, `badFlags`):** two names already match `Errno` on Windows, and `noData` would collide with `Errno.noData`.
-- **A `badHints` member:** not POSIX; `EAI_BADHINTS` is reachable through `rawValue`.
+We also considered offering only `withUnsafePointer`. But editing an address in place needs a mutable counterpart, and receiving one from a C call needs `init(unsafeUninitializedCapacity:)`.
 
-Names:
+### Swift-named members on the C structs
 
-- **`CInterop.SockLen` and `CInterop.SAFamily`:** System uses `SocketLength` and `AddressFamily` instead, following released `CInterop`'s descriptive style.
-- **A `get` prefix (`NetworkInterface.getName()`):** released System has no `get` prefixes.
+We considered offering only the views, with no members on the C structs. But adopters that keep C structs, such as swift-nio and swift-corelibs-foundation, want the same vocabulary on them, and implementing the views with the members keeps the two from drifting apart.
+
+### Parsing and printing with `inet_pton` and `inet_ntop`
+
+We considered wrapping `inet_pton` and `inet_ntop` instead of parsing and printing addresses in Swift. But the C functions don't agree: Darwin, OpenBSD and Android accept `010.1.1.1` while glibc, musl and FreeBSD reject it, and platforms differ in how they print some IPv6 addresses and zones. With System's own parser and printer, a string means the same address on every platform, and an address prints the same way everywhere.
+
+The parser is strict on purpose. It rejects leading zeros and the older `inet_aton` forms such as `127.1`, so every string it accepts means the same address to every platform's `inet_pton`. Accepting more later would be compatible.
+
+`description` prints zones as numbers, never as interface names. Looking up a name would make `description` do I/O, and its output would differ from host to host. There's no separate `addressString` property, because `address.description` already gives the text.
+
+### `IPv6` equality on address and port only
+
+We considered comparing only the address and port of `IPv6` values. But the scope ID matters for routing link-local addresses, so `IPv6` equality is strict.
+
+### Unix-domain path limits and abstract names
+
+We considered a `maxPathLength` of 104 or 108, the full size of `sun_path`. But OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
+
+We also considered representing Linux abstract names in `Unix` now. `Unix` would then need a stored length, which would break its layout equivalence with `sockaddr_un`, or a representation other than `FilePath`.
+
+### Interface lookups
+
+We considered throwing interface lookups. But Windows `if_nametoindex` can't report an error, and on Linux a 0 can mean `EMFILE`, so a thrown error couldn't be relied on. Passing long names through to `if_nametoindex` would let musl and the kernel cut a name at 15 bytes and match a different interface, so `init?(named:)` returns `nil` first.
+
+On Windows, the `String` forms could have called the ANSI functions, which use the active code page, or accepted only ASCII, but Microsoft doesn't document that the interface names Windows generates are ASCII. They call the wide-character functions instead.
+
+### Resolution results
+
+We considered returning a noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`. Either would add complexity with no measured need and bring back the C lifetime, and `ADDRINFOW` differs on Windows. Instead, `resolve` copies its results into an array.
+
+We also considered returning `(addresses, canonicalName)`. POSIX puts the canonical name on the first result, and `ResolvedAddress` does the same.
+
+We considered leaving the result types without public initializers, but tests and mock resolvers need to build results. We also considered optional strings in `ReverseLookupResult`, but `getnameinfo` always fills both.
+
+We considered returning `nil`, or throwing, when `hostname`, `service` or `canonicalName` isn't valid text. Callers repair such text today (`String(cString:)`, `String(decodingCString:as:)`), and it's rarely invalid, so a failure would make the common case harder.
+
+### Strings passed to the resolver
+
+We considered passing a host name that contains a NUL on to `getaddrinfo`. C would cut it at the NUL and resolve a different name, so `resolve` throws `.unknownName` instead.
+
+On Windows, we considered the ANSI `getaddrinfo`. It uses the active code page, so non-ASCII names would depend on the system locale. System calls `GetAddrInfoW` instead.
+
+### Resolution flags
+
+We considered sending `AI_UNUSABLE` on Darwin, so that empty flags mean the same thing everywhere. But `resolve` keeps each platform's C behavior, and documents Darwin's defaults instead.
+
+`NI_NUMERICSCOPE` is left out. glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
+
+### Errors
+
+We considered a struct with a `code` and a `message`. Instead, `AddressResolutionError` follows `SocketError`: on Unix it's a struct with `Errno`'s `rawValue` shape, and on Windows it's `Win32.SocketError`, because the codes there are Winsock codes. One struct on every platform would duplicate `Win32.SocketError` on Windows.
+
+We also considered throwing `Errno` for `EAI_SYSTEM`. Typed throws needs one type, and converting would mix two error domains, so `AddressResolutionError` carries the `Errno` in `systemError` instead. An enum with an associated `Errno` wouldn't be `RawRepresentable`, and couldn't hold unknown codes without a catch-all case.
+
+There's no `badHints` member: `EAI_BADHINTS` isn't POSIX, and it's reachable through `rawValue`.
 
 ## Appendix
 
@@ -1128,10 +1192,10 @@ Names:
 |---|---|---|---|---|---|---|---|
 | `SocketAddress`, `IPv4`, `IPv6` (all members), text forms | yes | yes | yes | yes | yes | yes | yes |
 | `SocketAddress.Unix` | yes | yes | yes | yes | yes | yes | 10 version 1803+, stream only |
-| `NetworkInterface` | yes | yes | yes | yes | yes | yes | Vista+ |
+| `NetworkInterface` | yes | yes | yes | yes | yes | yes | yes |
 | Swift-named members on C structs | yes | yes | yes | yes | yes | yes | yes |
 | `resolve`, `reverseLookup`, hints, results | yes | yes | yes | yes | yes | yes | yes (`GetAddrInfoW`/`GetNameInfoW`) |
-| `AddressResolutionError` | yes (struct) | yes | yes | yes | yes | yes | yes (typealias) |
+| `AddressResolutionError` | yes | yes | yes | yes | yes | yes | yes (`Win32.SocketError`) |
 
 Flag values per platform (**D**: defined, but rejected or ignored, so left out):
 
@@ -1141,9 +1205,9 @@ Flag values per platform (**D**: defined, but rejected or ignored, so left out):
 | `canonicalName` | `AI_CANONNAME` | 0x2 | 0x2 | 0x2 | 0x2 | 0x2 | 2 | 2 |
 | `numericHost` | `AI_NUMERICHOST` | 0x4 | 0x4 | 0x4 | 0x4 | 0x4 | 4 | 4 |
 | `numericService` | `AI_NUMERICSERV` | 0x1000 | 0x400 | 0x400 | 0x8 | 0x8 | 16 | **D** 8 ("not supported by Microsoft providers") |
-| `v4Mapped` | `AI_V4MAPPED` | 0x800 | 0x8 | 0x8 | **D** 0x800 (`EAI_BADFLAGS`) | 0x800 | not defined | 0x800 (Vista+) |
-| `all` | `AI_ALL` | 0x100 | 0x10 | 0x10 | **D** 0x100 (`EAI_BADFLAGS`) | 0x100 | not defined | 0x100 (Vista+) |
-| `addressConfigured` | `AI_ADDRCONFIG` | 0x400 | 0x20 | 0x20 | 0x400 | 0x400 | 64 | 0x400 (Vista+) |
+| `v4Mapped` | `AI_V4MAPPED` | 0x800 | 0x8 | 0x8 | **D** 0x800 (`EAI_BADFLAGS`) | 0x800 | not defined | 0x800 |
+| `all` | `AI_ALL` | 0x100 | 0x10 | 0x10 | **D** 0x100 (`EAI_BADFLAGS`) | 0x100 | not defined | 0x100 |
+| `addressConfigured` | `AI_ADDRCONFIG` | 0x400 | 0x20 | 0x20 | 0x400 | 0x400 | 64 | 0x400 |
 | `numericHost` (reverse) | `NI_NUMERICHOST` | 0x2 | 1 | 0x1 | 0x2 | 0x2 | 1 | 2 |
 | `numericService` (reverse) | `NI_NUMERICSERV` | 0x8 | 2 | 0x2 | 0x8 | 0x8 | 2 | 8 |
 | `noFullyQualified` | `NI_NOFQDN` | 0x1 | 4 | 0x4 | 0x1 | 0x1 | 4 | 1 |

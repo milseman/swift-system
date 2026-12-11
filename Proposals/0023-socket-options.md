@@ -6,6 +6,7 @@
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
+* Depends on: [SYS-0024](0024-process-id.md)
 
 > TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
@@ -620,7 +621,7 @@ extension CInterop {
 #endif
 ```
 
-`PeerCredentials` follows released System's `Stat`: it wraps the platform's C struct, has Swift-named members for the fields every platform has (`userID`, `groupID`), and has `processID` and `groups` only where the struct has them. Members that would mean different things on different platforms get different names: Darwin's process ID is a call, not a `processID` member, because it isn't recorded at connect. System doesn't change what the system reports; a Linux socket with no recorded credentials reports -1, as in C. `UserID` and `GroupID` are released System's types from `Stat`, and `ProcessID` is System's process ID type, proposed separately. `init(rawValue:)` lets tests build a value.
+`PeerCredentials` follows released System's `Stat`: it wraps the platform's C struct, has Swift-named members for the fields every platform has (`userID`, `groupID`), and has `processID` and `groups` only where the struct has them. Members that would mean different things on different platforms get different names: Darwin's process ID is a call, not a `processID` member, because it isn't recorded at connect. System doesn't change what the system reports; a Linux socket with no recorded credentials reports -1, as in C. `UserID` and `GroupID` are released System's types from `Stat`, and `ProcessID` is System's process ID type, proposed in [SYS-0024](0024-process-id.md). `init(rawValue:)` lets tests build a value.
 
 **Open question.** On Darwin and FreeBSD, `LOCAL_PEERCRED`'s level is 0, which is also `IPPROTO_IP`, and its name is 1, which is also `IP_OPTIONS`, so on an IPv4 socket the call succeeds with 0 bytes. A typed read can't build an `xucred` from that, so on those two platforms `peerCredentials()` returns an optional. The alternatives (throwing, trapping, zero-filling) are under **Alternatives considered**.
 
