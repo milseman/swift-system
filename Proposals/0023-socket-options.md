@@ -1,14 +1,12 @@
 # Socket Options for Swift System
 
 * Proposal: [SYS-0023](0023-socket-options.md)
-* Author: [Michael Ilseman](https://github.com/milseman)
+* Authors: [Michael Ilseman](https://github.com/milseman), [Karoy Lorentey](https://github.com/lorentey)
 * Review Manager: TBD
 * Status: **Draft**
 * Implementation: TBD
 * Review: TBD
 * Depends on: [SYS-0024](0024-process-id.md)
-
-> TODO (header): confirm co-authors ([SYS-0019](0019-socket-descriptor.md) lists Karoy Lorentey and Franz Busch).
 
 #### Revision history
 
@@ -385,7 +383,10 @@ extension SocketDescriptor {
 }
 
 extension SocketDescriptor {
-  /// Joins an IPv4 multicast group on `interface`, or on the system's choice when `nil`.
+  /// Joins an IPv4 multicast group on `interface`.
+  ///
+  /// When `interface` is `nil`, the system joins on the interface its routing table picks for `group`.
+  ///
   /// The corresponding C constant is `MCAST_JOIN_GROUP` (OpenBSD: `IP_ADD_MEMBERSHIP` with `ip_mreqn`; Windows:
   /// `IP_ADD_MEMBERSHIP` with the index as 0.x.x.x, a 24-bit index).
   public func joinMulticastGroup(
@@ -394,6 +395,8 @@ extension SocketDescriptor {
   ) throws(SocketError)
 
   /// Leaves an IPv4 multicast group.
+  ///
+  /// Pass the `interface` the group was joined on, or `nil` if it was joined with `nil`.
   ///
   /// The corresponding C constant is `MCAST_LEAVE_GROUP` (OpenBSD, Windows: `IP_DROP_MEMBERSHIP`).
   public func leaveMulticastGroup(
@@ -417,7 +420,9 @@ extension SocketDescriptor {
     interfaceAddress: SocketAddress.IPv4.Address
   ) throws(SocketError)
 
-  /// Joins an IPv6 multicast group on `interface`, or on the system's choice when `nil`.
+  /// Joins an IPv6 multicast group on `interface`.
+  ///
+  /// When `interface` is `nil`, the system joins on the interface its routing table picks for `group`.
   ///
   /// The corresponding C constant is `IPV6_JOIN_GROUP`.
   public func joinMulticastGroup(
@@ -426,6 +431,8 @@ extension SocketDescriptor {
   ) throws(SocketError)
 
   /// Leaves an IPv6 multicast group.
+  ///
+  /// Pass the `interface` the group was joined on, or `nil` if it was joined with `nil`.
   ///
   /// The corresponding C constant is `IPV6_LEAVE_GROUP`.
   public func leaveMulticastGroup(
@@ -452,8 +459,10 @@ extension SocketDescriptor {
 
   /// Returns the interface for outgoing IPv6 multicast.
   ///
+  /// Returns `nil` if none is set; the system then sends on the interface its routing table picks for the destination.
+  ///
   /// The corresponding C constant is `IPV6_MULTICAST_IF`.
-  public func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface
+  public func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface?
   /// Sets the interface for outgoing IPv6 multicast.
   ///
   /// The corresponding C constant is `IPV6_MULTICAST_IF`.
@@ -672,7 +681,7 @@ This feature can be freely adopted and un-adopted in source code without affecti
 - A typed `keepAliveIdle` accessor, if an adopter needs one.
 - Typed values for `TCP_INFO`, `TCP_CONNECTION_INFO` and `MPTCP_INFO`.
 - A typed accessor for `mtuDiscover`.
-- Windows `SIO_TIMESTAMPING` and other `WSAIoctl` controls.
+- Windows `WSAIoctl` controls: `SIO_TIMESTAMPING`, and `SIO_UDP_CONNRESET` and `SIO_UDP_NETRESET`, which stop a UDP socket's receives from failing after an ICMP port or network unreachable.
 - More peer identity: Linux `SO_PEERGROUPS` (the group list) and `SO_PEERPIDFD` (a descriptor for the peer's process, which, unlike a process ID, can't be reused), Darwin `LOCAL_PEERTOKEN` (an audit token), and Windows `SIO_AF_UNIX_GETPEERPID`.
 
 ## Alternatives considered
@@ -734,6 +743,7 @@ Multicast:
 - **`MCAST_JOIN_GROUP` everywhere**: OpenBSD has none, and Microsoft's GROUP_REQ page lists no supported client version.
 - **`interface: NetworkInterface = NetworkInterface(rawValue: 0)`**: it puts a magic value at every call site, and [SYS-0020](0020-socket-addresses-and-resolution.md) says 0 means "none".
 - **A static `NetworkInterface.unspecified`**: its 0 would contradict [SYS-0020](0020-socket-addresses-and-resolution.md)'s "none".
+- **An optional parameter on `setIPv6MulticastInterface(_:)`, with `nil` restoring the system's routing-table choice**: Darwin rejects index 0 for `IPV6_MULTICAST_IF`, so `nil` couldn't work there. The parameter can become optional later without breaking callers.
 - **An IPv4 interface getter that returns an index**: Linux doesn't keep the index, so it can only report an address.
 - **`multicastTimeToLive()` and `multicastHops()`, without a family prefix**: System uses `ipv4MulticastTimeToLive()` and `ipv6MulticastHops()` instead, matching the family prefix the loop and interface accessors have.
 

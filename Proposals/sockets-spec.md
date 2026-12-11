@@ -1130,7 +1130,7 @@ func peerCredentials() throws(SocketError) -> PeerCredentials?         // Darwin
 func peerProcessID() throws(SocketError) -> ProcessID                  // Darwin (LOCAL_PEERPID): most recent user, read at the call
 func peerEffectiveProcessID() throws(SocketError) -> ProcessID         // Darwin (LOCAL_PEEREPID)
 
-// Multicast (Settled). nil interface: the system chooses.
+// Multicast (Settled). nil interface: the one the routing table picks for the group.
 func joinMulticastGroup(_ group: SocketAddress.IPv4.Address,
                         interface: NetworkInterface? = nil) throws(SocketError)
 func leaveMulticastGroup(_ group: SocketAddress.IPv4.Address,
@@ -1146,7 +1146,7 @@ func leaveMulticastGroup(_ group: SocketAddress.IPv6.Address,
 func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address   // IP_MULTICAST_IF; Unix only
 func setIPv4MulticastInterface(_ address: SocketAddress.IPv4.Address) throws(SocketError)
 func setIPv4MulticastInterface(_ interface: NetworkInterface) throws(SocketError)
-func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface             // IPV6_MULTICAST_IF
+func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface?            // IPV6_MULTICAST_IF; nil when unset
 func setIPv6MulticastInterface(_ interface: NetworkInterface) throws(SocketError)
 
 // Multicast TTL, hops and loop (names Proposed)
@@ -1190,11 +1190,12 @@ Alternatives considered: throwing on a value too large, as rustix does (not chos
 
 > **Note: the multicast semantics need confirmation.** The signatures are settled, but what each form does on each platform needs review: what a `nil` interface selects, whether a join by index and a join by address behave the same on an interface with several addresses, and how the two IPv4 interface setters interact with the address-only getter.
 
-- **`interface: NetworkInterface? = nil`.** `nil` means the system chooses (index 0 in C). This removes the magic value from call sites, while §6.8 keeps 0 meaning "none".
+- **`interface: NetworkInterface? = nil`.** `nil` passes index 0 (or `INADDR_ANY`) in C: the kernel joins on the interface its routing table picks for the group (Linux `ip_mc_find_dev`; Darwin `inp_lookup_mcast_ifp`). To leave, pass what the join passed. This removes the magic value from call sites, while §6.8 keeps 0 meaning "none".
 - **IPv4 joins by index** use `MCAST_JOIN_GROUP` (`group_req`) where it exists (Darwin, Linux, Android, FreeBSD); `ip_mreqn` with `IP_ADD_MEMBERSHIP` on OpenBSD (which has no `MCAST_JOIN_GROUP`; Darwin would read `ip_mreqn` as `ip_mreq` and drop the index); and on Windows `ip_mreq` with the index written as 0.x.x.x in network byte order, a 24-bit index (Microsoft's IP_MREQ page; its GROUP_REQ page lists no supported client version). See §3.
 - **IPv4 joins by address** (`interfaceAddress:`) use `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` with `ip_mreq`, the one join form every platform accepts. NIO joins this way (`SocketChannel.swift:1266-1285`); switching it to an index would change behavior on an interface with several addresses.
 - **`setIPv4MulticastInterface(_: NetworkInterface)`** sits beside the address form, for symmetry with IPv6. Every platform has an index form: `ip_mreqn` on Linux, FreeBSD and OpenBSD; `IP_MULTICAST_IFINDEX` on Darwin; a `DWORD` index on Windows, in network byte order as 0.x.x.x (Windows' getter returns the index in host byte order). The getter returns an address and is unavailable on Windows (Settled 2026-12-11, Michael). What `IP_MULTICAST_IF` reports: Linux the address it was given (0.0.0.0 after the index setter); Darwin and FreeBSD an address of the interface; OpenBSD the interface's first address, even when another was set; Windows an index. An index getter can't work on Linux, which doesn't keep the index. A Windows-only index getter could be added later; no caller needs it (swift-nio's `getIPMulticastIF()` wants an address).
 - **IPv6** uses `ipv6_mreq`, which takes an index everywhere.
+- **`ipv6MulticastInterface()` returns `NetworkInterface?` (Settled 2026-12-11, Michael):** `nil` for 0, which every platform reports when unset (the kernel then routes by destination; Windows calls it the default interface). The setter stays non-optional: Darwin rejects `IPV6_MULTICAST_IF` 0 with `EINVAL` (`in6p_set_multicast_if`, `IF_INDEX_IN_RANGE`), and making the parameter optional later doesn't break callers.
 - **Ranges (Proposed):** TTL is 0...255, a precondition, since OpenBSD's 1-byte form can't hold more; hops are -1...255, and -1 ("the kernel default") is passed through.
 
 Alternatives considered:
@@ -1214,6 +1215,8 @@ Alternatives considered:
 - Future directions: Linux `SO_PEERGROUPS`, `SO_PEERPIDFD` (an owned pidfd); Darwin `LOCAL_PEERTOKEN`; Windows `SIO_AF_UNIX_GETPEERPID` (pid only; SDK `afunix.h`, no Microsoft Learn page).
 
 Alternatives considered (pitch "Peer credentials" subsection): one unified call with System's own family, type and connection checks (not chosen: errors the Linux kernel doesn't report, rejects sockets the kernels accept, up to three more system calls, and the pid still differs on Darwin); `PeerCredentials?` with `nil` for every "no credentials" (not chosen: which sockets give `nil` or throw still differs, and Linux's answer is reinterpreted); an optional `processID` everywhere (not chosen: hides that Darwin's is live); throwing, trapping or zero-filling on a short reply; the bytes form only; deferring. Evidence: project doc `claude/sockets-0023-open-items-research.md`.
+
+**Windows `SIO_UDP_CONNRESET` and `SIO_UDP_NETRESET` (Settled 2026-12-11, Michael): no API; named in SYS-0023's Future directions.** On Windows a UDP receive fails with `WSAECONNRESET` after an ICMP port unreachable, connected or not (KB 263823); `SIO_UDP_NETRESET` does the same for network unreachable; both report by default. Go switches both off on every UDP socket (`net/fd_windows.go`); libuv, quinn and CPython's asyncio ignore the error on receive; .NET and mio do neither. Not chosen: a Windows-only method (System wraps no other `WSAIoctl` control in this pitch); turning reporting off at `open`, as Go does (changes what Winsock reports).
 
 ## 11. Non-blocking [P3, layer 2] (Settled)
 
