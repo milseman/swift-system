@@ -433,10 +433,14 @@ extension SocketDescriptor {
     interface: NetworkInterface? = nil
   ) throws(SocketError)
 
+  #if !os(Windows)
   /// Returns the interface for outgoing IPv4 multicast, by address.
+  ///
+  /// Returns an address of the interface, or `0.0.0.0` if none is set. On Linux, after the interface is set by index, it returns `0.0.0.0`.
   ///
   /// The corresponding C constant is `IP_MULTICAST_IF`.
   public func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address
+  #endif
   /// Sets the interface for outgoing IPv4 multicast, by address.
   ///
   /// The corresponding C constant is `IP_MULTICAST_IF`.
@@ -512,9 +516,7 @@ Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux with a 64-bi
 
 `pendingError()` is a method, because reading `SO_ERROR` clears it; 0 is `nil`.
 
-Multicast joins by interface index or by interface address work on every platform; System uses whichever C form each platform accepts. The IPv4 interface getter returns an address.
-
-> TODO (prose): the shape of the IPv4 multicast interface getter (Windows reports an index; Linux reports 0.0.0.0 after the index setter) is still open.
+Multicast joins by interface index or by interface address work on every platform; System uses whichever C form each platform accepts. The IPv4 interface getter returns an address, so it isn't available on Windows, which reports an index. Linux reports the address it was given, so after the index setter it returns 0.0.0.0.
 
 ### Peer credentials
 
@@ -894,5 +896,6 @@ Each option name's availability is [SYS-0019](0019-socket-descriptor.md)'s. Acce
 | `PeerCredentials.processID` | no | yes | yes | yes | yes | no | Darwin: `peerEffectiveProcessID()` |
 | `PeerCredentials.groups` | yes | no | no | yes | no | no | |
 | `peerProcessID()`, `peerEffectiveProcessID()` | yes | no | no | no | no | no | read at the call, not recorded at connect |
+| `ipv4MulticastInterface()` | yes | yes | yes | yes | yes | no | Windows reports an index |
 
 Each option name's availability and quirks are [SYS-0019](0019-socket-descriptor.md)'s. `mtuDiscover`'s values are numbered differently on Linux and Windows, and go through the integer forms, with no typed value.

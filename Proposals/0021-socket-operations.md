@@ -390,7 +390,7 @@ extension SocketDescriptor {
 }
 ```
 
-Getters have no `get` prefix and return their value, as released System's `stat()` does; a `get`-prefixed spelling is in **Alternatives considered**. `accept(client:)` and `receive(into:sender:)` fill an `inout` address, so a server loop can reuse one; returning the address instead is also in **Alternatives considered**.
+`localAddress()` and `peerAddress()` return their value, as released System's `stat()` does. `accept(client:)` and `receive(into:sender:)` instead fill an `inout` address, so a server loop can reuse one (see **Alternatives considered**).
 
 ### C address pointer overloads
 
@@ -629,7 +629,7 @@ Can each call fail with `EINTR`?
 
 ## Windows
 
-Windows ships with the same API as Unix. What differs:
+Winsock follows BSD sockets closely, and this proposal gives Windows the same API as Unix. The differences that matter to code using it:
 
 - `SocketDescriptor` stores a `SOCKET` and has no `FileDescriptor` conversion ([SYS-0019](0019-socket-descriptor.md)).
 - Winsock must be started before any socket call (`WSAStartup`). System does it lazily, on the first call that touches Winsock, once per process, and never calls `WSACleanup` ([SYS-0019](0019-socket-descriptor.md)). A startup failure throws `Win32.SocketError` from that call.
@@ -666,15 +666,15 @@ Some members exist only on some platforms (`pair`, `accept(options:)`, `isNonBlo
 
 ## Future directions
 
-- Readiness polling, and with it a helper that finishes a connect in progress (out of scope).
-- `IORing` socket requests; file control (`fcntl`, and `ioctl` on Unix). Separate efforts.
-- Messages: `sendmsg`/`recvmsg`, ancillary data, batches ([SYS-0022](0022-socket-messages.md)).
-- Socket options: get and set per level, and typed accessors ([SYS-0023](0023-socket-options.md)).
+- Messages, with ancillary data and batches ([SYS-0022](0022-socket-messages.md)), and socket options ([SYS-0023](0023-socket-options.md)): the next proposals in this series.
+- Readiness polling, and with it a helper that finishes a connect in progress.
+- Socket requests for `IORing`, and file control (`fcntl`, and `ioctl` on Unix), as separate efforts.
 - A Windows `pair` emulated over loopback.
-- An `InputSpan`-style send that tracks consumption.
+- An `InputSpan`-style send that tracks how much was consumed.
 - A way to get `SIGPIPE` back from `send`, if code turns out to need it.
 - async/await integration.
-- `sendfile`/`TransmitFile`; overlapped I/O (`AcceptEx`, `ConnectEx`); a `WSAIoctl` wrapper.
+- `sendfile` and `TransmitFile`.
+- Overlapped I/O on Windows (`AcceptEx`, `ConnectEx`), and a `WSAIoctl` wrapper.
 
 ## Alternatives considered
 
@@ -701,30 +701,49 @@ We'd also like feedback on whether `readableByteCount()` and `isAtOutOfBandMark(
 
 Either query can become cross-platform later without breaking source; removing one after release would.
 
-### Other alternatives
+### `retryOnInterrupt`
 
-- **`retryOnInterrupt` on `open`**: POSIX `socket()` lists no `EINTR`.
-- **`retryOnInterrupt` on `connect`**: an interrupted connect keeps going asynchronously, and a retry gets a different result on each platform.
-- **`retryOnInterrupt` only on operations POSIX lists with `EINTR`**: `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, and released System's `stat` takes it though POSIX lists no `EINTR` for `stat()`.
-- **`accept(options:)` where `accept4` is missing**, emulated with `accept` plus `fcntl` or `ioctlsocket`, or with plain `accept`: not atomic, and it would hide that inheritance differs by platform. On Darwin the set's members express only `[]`, but on Windows a mismatch with the listener's inheritance needs `SetHandleInformation` after accepting. Released `duplicate(as:options:)` (`dup3`) isn't emulated either.
-- **`accept` returning `(SocketDescriptor, client: SocketAddress)`, and `receive` returning `(count, sender)`**: a server loop reuses one address, `receive` already returns the count and fills an `inout` buffer, and a returning form needs new names, since it would differ from `accept()` and `receive(into:)` only in return type. `accept()` followed by `peerAddress()` already gives the value shape (swift-nio's). For it: released System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
-- **Non-throwing would-block variants returning `nil`** (swift-nio's shape): typed throws already make `.wouldBlock` allocation-free, and `FileDescriptor.read` throws.
-- **A helper that finishes a non-blocking `connect`**: it needs readiness polling, which is out of scope.
-- **`receive(filling:)` looping variant**: streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
-- **`MutableRawSpan` for receive**: `OutputRawSpan` models a partial write of the buffer.
-- **A labeled tuple from `pair`** (as `pipe()`'s `readEnd`/`writeEnd`): the two ends are interchangeable.
-- **`getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: System uses `localAddress()`/`peerAddress()` instead, which return values; released System has no `get` prefix and returns values (`stat()`).
-- **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
-- **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
-- **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
-- **Pointer-address forms for the unsafe-buffer send and receive and the `nonBlocking:` accepts**: left out for now; they can be added later.
-- **A default for `nonBlocking:`**: would make `open(.ipv4, .stream)` ambiguous.
-- **Fused `nonBlocking:` forms that leave the new socket open when setting the mode fails**: every caller would write its own cleanup (swift-nio [closes it](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L193-L200)).
-- **`listen(backlog:)` trapping above `CInt.max`**: every platform caps the backlog at its own maximum anyway.
-- **Allowing zero free capacity in `receive(into:)`**: a 0 return reads as end of stream, and a datagram would be discarded.
-- **Windows `open` without `WSA_FLAG_OVERLAPPED`**: `SO_RCVTIMEO` and `SO_SNDTIMEO` then silently never take effect.
+We considered taking `retryOnInterrupt` exactly where POSIX lists `EINTR`. But `AF_UNIX` binds on Linux and FreeBSD can fail with `EINTR`, so `bind` takes it too, as released System's `stat` does although POSIX lists no `EINTR` for `stat()`. `connect` doesn't take it, even though POSIX lists `EINTR`: an interrupted connect keeps going asynchronously, and retrying it gets a different result on each platform.
 
-Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
+### `accept(options:)` where `accept4` is missing
+
+We considered emulating `accept(options:)` where the OS has no `accept4`, either with `accept` followed by `fcntl` or `ioctlsocket`, or with plain `accept`. The first isn't atomic, and both would hide that inheritance differs by platform: on Darwin the options can only be `[]`, but on Windows, matching the options to the listener's inheritance would need `SetHandleInformation` after accepting. Released `duplicate(as:options:)`, which uses `dup3`, isn't emulated either.
+
+### Returning the peer's address
+
+We considered `accept` returning `(SocketDescriptor, client: SocketAddress)` and `receive` returning `(count, sender)`. With the `inout` forms a server loop reuses one address, and `receive` already returns the count and fills an `inout` buffer. A returning form would also need new names, since it would differ from `accept()` and `receive(into:)` only in its return type, and `accept()` followed by `peerAddress()` already gives that shape, which is swift-nio's. In its favor, released System returns results (`stat()`, and `localAddress()` here), and `SocketAddress` stores its bytes inline, so a returned address allocates nothing.
+
+### Would-block as `nil`
+
+We considered non-throwing variants that return `nil` when a call would block, as swift-nio's wrappers do. Typed throws already make `.wouldBlock` free of allocation, and `FileDescriptor.read` throws too.
+
+### Receive buffers
+
+We considered a `receive(filling:)` that loops until the buffer is full. Streams are unbounded and datagrams are discrete, and `MessageFlags.waitForAll` covers waiting for a number of bytes. We also considered `MutableRawSpan` for receive buffers, but `OutputRawSpan` models a receive that writes only part of the buffer.
+
+A buffer with no free capacity is rejected, because a receive of 0 bytes reads as end of stream, and on a datagram socket it would discard a datagram.
+
+### Names and shapes
+
+`pair` returns an unlabeled tuple, rather than labeled ends like `pipe()`'s `readEnd` and `writeEnd`, because its two ends are interchangeable. `localAddress()` and `peerAddress()` return their value, rather than a `getLocalAddress(into:)` that fills an `inout` address: released System has no `get` prefixes and returns values (`stat()`). `nonBlocking:` has no default, because a default would make `open(.ipv4, .stream)` ambiguous.
+
+### C address pointers
+
+We considered overloads for each concrete C address type (`sockaddr_in`, `sockaddr_in6`, and so on); one `sockaddr` pointer and a length covers them all. We also considered putting `unsafe` in the pointer overloads' labels, but the pointer type already makes an overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label. Pointer-address forms for the unsafe-buffer send and receive and for the `nonBlocking:` accepts are left out for now; they can be added later.
+
+### Failing to set the mode
+
+We considered fused `nonBlocking:` forms that leave the new socket open when setting the mode fails. Every caller would then write its own cleanup, as swift-nio [does](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L193-L200).
+
+### `listen` backlog
+
+We considered trapping when the backlog is above `CInt.max`. Every platform caps the backlog at its own maximum anyway, so `listen` clamps it.
+
+### `close` and creation flags on Windows
+
+We considered retrying a Windows `close` that fails with `.wouldBlock`, but `FileDescriptor.close()` never retries. We also considered creating Windows sockets without `WSA_FLAG_OVERLAPPED`; `SO_RCVTIMEO` and `SO_SNDTIMEO` then silently never take effect.
+
+Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this proposal follows `FileDescriptor`'s copyable model.
 
 ## Appendix
 

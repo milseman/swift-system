@@ -1143,7 +1143,7 @@ func joinMulticastGroup(_ group: SocketAddress.IPv6.Address,
                         interface: NetworkInterface? = nil) throws(SocketError)
 func leaveMulticastGroup(_ group: SocketAddress.IPv6.Address,
                          interface: NetworkInterface? = nil) throws(SocketError)
-func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address   // IP_MULTICAST_IF; address only
+func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address   // IP_MULTICAST_IF; Unix only
 func setIPv4MulticastInterface(_ address: SocketAddress.IPv4.Address) throws(SocketError)
 func setIPv4MulticastInterface(_ interface: NetworkInterface) throws(SocketError)
 func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface             // IPV6_MULTICAST_IF
@@ -1193,7 +1193,7 @@ Alternatives considered: throwing on a value too large, as rustix does (not chos
 - **`interface: NetworkInterface? = nil`.** `nil` means the system chooses (index 0 in C). This removes the magic value from call sites, while §6.8 keeps 0 meaning "none".
 - **IPv4 joins by index** use `MCAST_JOIN_GROUP` (`group_req`) where it exists (Darwin, Linux, Android, FreeBSD); `ip_mreqn` with `IP_ADD_MEMBERSHIP` on OpenBSD (which has no `MCAST_JOIN_GROUP`; Darwin would read `ip_mreqn` as `ip_mreq` and drop the index); and on Windows `ip_mreq` with the index written as 0.x.x.x in network byte order, a 24-bit index (Microsoft's IP_MREQ page; its GROUP_REQ page lists no supported client version). See §3.
 - **IPv4 joins by address** (`interfaceAddress:`) use `IP_ADD_MEMBERSHIP`/`IP_DROP_MEMBERSHIP` with `ip_mreq`, the one join form every platform accepts. NIO joins this way (`SocketChannel.swift:1266-1285`); switching it to an index would change behavior on an interface with several addresses.
-- **`setIPv4MulticastInterface(_: NetworkInterface)`** sits beside the address form, for symmetry with IPv6. Every platform has an index form: `ip_mreqn` on Linux, FreeBSD and OpenBSD; `IP_MULTICAST_IFINDEX` on Darwin; a `DWORD` index on Windows, in network byte order as 0.x.x.x (Windows' getter returns the index in host byte order). The getter stays address-only, because Linux reports only an address (open: Darwin, FreeBSD and OpenBSD can report the index, and Windows reports only an index).
+- **`setIPv4MulticastInterface(_: NetworkInterface)`** sits beside the address form, for symmetry with IPv6. Every platform has an index form: `ip_mreqn` on Linux, FreeBSD and OpenBSD; `IP_MULTICAST_IFINDEX` on Darwin; a `DWORD` index on Windows, in network byte order as 0.x.x.x (Windows' getter returns the index in host byte order). The getter returns an address and is unavailable on Windows (Settled 2026-12-11, Michael). What `IP_MULTICAST_IF` reports: Linux the address it was given (0.0.0.0 after the index setter); Darwin and FreeBSD an address of the interface; OpenBSD the interface's first address, even when another was set; Windows an index. An index getter can't work on Linux, which doesn't keep the index. A Windows-only index getter could be added later; no caller needs it (swift-nio's `getIPMulticastIF()` wants an address).
 - **IPv6** uses `ipv6_mreq`, which takes an index everywhere.
 - **Ranges (Proposed):** TTL is 0...255, a precondition, since OpenBSD's 1-byte form can't hold more; hops are -1...255, and -1 ("the kernel default") is passed through.
 
