@@ -969,10 +969,6 @@ Notes:
 
 `ResolutionFlags` and `ReverseResolutionFlags` print as a list, like [SYS-0019](0019-socket-descriptor.md)'s option sets. `SocketAddress`, `IPv4`, `IPv6`, `Unix`, the host `Address` types and `NetworkInterface` print the text forms above. `AddressResolutionError` prints the system's message: `gai_strerror` on Unix, `FormatMessageW` on Windows, with invalid text replaced with U+FFFD.
 
-### Platform availability
-
-Per-platform availability is in the [Appendix](#platform-availability-1).
-
 ## Windows
 
 Windows ships with the same API as Unix in this proposal. The differences are underneath it.
@@ -1035,64 +1031,64 @@ Some resolution flags exist only on some platforms (see **Platform availability*
 
 Address design:
 
-- **An enum `SocketAddress` (`.ipv4`, `.ipv6`, `.unix`):** lost because a struct wraps `sockaddr_storage` directly and handles platform-specific and unknown families.
-- **Separate top-level types per family:** lost because every operation taking an address would need overloads, and `accept` returns an address of unknown family.
-- **Exposing the C structs only:** lost because it keeps byte order, structure initialization and lengths in user code.
-- **Typealiasing the views to the C structs:** lost because it needs retroactive conformances on imported types, and `IPv4()` would zero-initialize with the wrong family.
-- **Views only, with no Swift-named members on the C structs:** lost because adopters that keep C structs (swift-nio, swift-corelibs-foundation) want the same vocabulary on them.
-- **A separate `SocketAddress.Family` type over `sa_family_t`:** lost because it duplicates `Domain`'s values, needs conversions at every resolve-then-open, and has a per-platform width.
-- **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. Kept, as the plain name for the concept.
+- **An enum `SocketAddress` (`.ipv4`, `.ipv6`, `.unix`):** a struct wraps `sockaddr_storage` directly and handles platform-specific and unknown families.
+- **Separate top-level types per family:** every operation taking an address would need overloads, and `accept` returns an address of unknown family.
+- **Exposing the C structs only:** it keeps byte order, structure initialization and lengths in user code.
+- **Typealiasing the views to the C structs:** it needs retroactive conformances on imported types, and `IPv4()` would zero-initialize with the wrong family.
+- **Views only, with no Swift-named members on the C structs:** adopters that keep C structs (swift-nio, swift-corelibs-foundation) want the same vocabulary on them.
+- **A separate `SocketAddress.Family` type over `sa_family_t`:** it duplicates `Domain`'s values, needs conversions at every resolve-then-open, and has a per-platform width.
+- **A different top-level name:** `NIOCore.SocketAddress` is also public, so a file importing both has to qualify the name. System keeps it, because it's the plain name for the concept.
 - **Host types named `Host`, or top-level `IPv4Address`:** `Host` reads like a host name and the `Foundation` module has a `Host` class; `IPv4Address` clashes with Network.framework.
-- **`IPv6` equality on address and port only:** lost because the scope ID matters for link-local routing.
-- **`Unix.maxPathLength` of 104 or 108:** lost because OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
-- **Adding Linux abstract names to `Unix` now:** lost because `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.
-- **`withUnsafePointer` only:** lost; a mutable twin allows in-place edits, and `init(unsafeUninitializedCapacity:)` fills from a C call.
+- **`IPv6` equality on address and port only:** the scope ID matters for link-local routing.
+- **`Unix.maxPathLength` of 104 or 108:** OpenBSD rejects a path that fills `sun_path`, and FreeBSD rejects one when the length counts the NUL, as System's lengths do.
+- **Adding Linux abstract names to `Unix` now:** `Unix` would need a stored length (breaking layout equivalence with `sockaddr_un`) or a non-`FilePath` representation.
+- **`withUnsafePointer` only:** a mutable twin allows in-place edits, and `init(unsafeUninitializedCapacity:)` fills from a C call.
 - **`Codable` address types:** left out, as `Stat` isn't; adding it later is compatible.
 
 Text forms:
 
-- **Wrapping `inet_pton`/`inet_ntop`:** lost because results differ by platform (leading zeros, dotted forms, zone handling).
-- **Accepting `inet_aton` forms (`127.1`, hex, octal):** lost because it's a known hazard and not what `inet_pton` accepts.
-- **Accepting leading zeros (`010.1.1.1`):** lost; Darwin, OpenBSD and Android accept it while glibc, musl and FreeBSD reject it, so System rejects it and every accepted string means the same address everywhere.
-- **Printing interface names for zones in `description`:** lost because `description` would do I/O and differ by host.
-- **An `addressString` property:** lost to `address.description`, printed by System per RFC 5952.
+- **Wrapping `inet_pton`/`inet_ntop`:** results differ by platform (leading zeros, dotted forms, zone handling).
+- **Accepting `inet_aton` forms (`127.1`, hex, octal):** it's a known hazard and not what `inet_pton` accepts.
+- **Accepting leading zeros (`010.1.1.1`):** Darwin, OpenBSD and Android accept it while glibc, musl and FreeBSD reject it, so System rejects it and every accepted string means the same address everywhere.
+- **Printing interface names for zones in `description`:** `description` would do I/O and differ by host.
+- **An `addressString` property:** `address.description` already gives the text, printed by System per RFC 5952.
 - **`ExpressibleByStringLiteral` now:** deferred to **Future directions**.
 
 Interfaces:
 
-- **Throwing interface lookups:** lost because Windows `if_nametoindex` can't report an error and a Linux 0 can mean `EMFILE`.
-- **Passing long names to `if_nametoindex`:** lost; musl copies with an unterminated `strncpy` and the kernel cuts at 15 bytes, so a long name can match a different interface. `init?(named:)` returns `nil` first.
-- **ANSI or ASCII-only `String` forms on Windows:** lost to the wide-character functions. The ANSI functions use the active code page. ASCII only would rely on Windows' generated interface names staying ASCII, which nothing documents.
+- **Throwing interface lookups:** Windows `if_nametoindex` can't report an error and a Linux 0 can mean `EMFILE`.
+- **Passing long names to `if_nametoindex`:** musl copies with an unterminated `strncpy` and the kernel cuts at 15 bytes, so a long name can match a different interface. `init?(named:)` returns `nil` first.
+- **ANSI or ASCII-only `String` forms on Windows:** System uses the wide-character functions instead. The ANSI functions use the active code page. ASCII only would rely on Windows' generated interface names staying ASCII, which nothing documents.
 - **Interface enumeration (`getifaddrs`) in this pitch:** deferred; Android gates `getifaddrs` at API 24 and Windows needs `GetAdaptersAddresses`.
 
 Resolution:
 
-- **A noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`:** lost because of complexity with no measured need, and the C lifetime returns (`ADDRINFOW` also differs on Windows).
-- **Returning `(addresses, canonicalName)`:** lost; `canonicalName` on the first result, where POSIX puts it, stands.
+- **A noncopyable sequence over the C list, or exposing `UnsafePointer<addrinfo>`:** it adds complexity with no measured need and brings back the C lifetime (`ADDRINFOW` also differs on Windows).
+- **Returning `(addresses, canonicalName)`:** System puts `canonicalName` on the first result, where POSIX puts it.
 - **Optional `hostname`/`service` in `ReverseLookupResult`:** non-optional, because `getnameinfo` always fills both.
-- **`nil` or an error for invalid text in `hostname`, `service` or `canonicalName`:** lost; callers repair it today (`String(cString:)`, `String(decodingCString:as:)`), and a failure would make the common case harder for text that is rarely invalid.
+- **`nil` or an error for invalid text in `hostname`, `service` or `canonicalName`:** callers repair it today (`String(cString:)`, `String(decodingCString:as:)`), and a failure would make the common case harder for text that is rarely invalid.
 - **`NI_NUMERICSCOPE`:** left out; glibc, bionic, OpenBSD and Windows don't define it, Darwin ignores it, and System's own text forms already print numeric zones.
-- **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** lost; the raw `resolve` keeps each platform's C behavior.
-- **Passing a hostname with an embedded NUL to `getaddrinfo`:** lost; C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
-- **ANSI `getaddrinfo` on Windows:** lost to `GetAddrInfoW`; the ANSI form uses the active code page, so non-ASCII names depend on the system locale.
-- **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. Lost to `ReverseResolutionFlags`, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
-- **`reverseResolve` and `ReverseResolutionResult`:** renaming the call to match the flags. Lost; it changes more names for the same consistency.
-- **`ResolutionFlags.ipv4Mapped`,** matching `IPv6.Address.ipv4Mapped`: lost to `v4Mapped`, after `AI_V4MAPPED`.
-- **No public initializers on the result types:** lost; tests and mock resolvers need to build results.
+- **Sending `AI_UNUSABLE` on Darwin to unify empty flags:** the raw `resolve` keeps each platform's C behavior.
+- **Passing a hostname with an embedded NUL to `getaddrinfo`:** C would cut it at the NUL and resolve a different name, so it throws `.unknownName` first.
+- **ANSI `getaddrinfo` on Windows:** System uses `GetAddrInfoW` instead, because the ANSI form uses the active code page, so non-ASCII names depend on the system locale.
+- **`ReverseLookupFlags`:** names the flags after the call, so one call uses one word. System uses `ReverseResolutionFlags` instead, which pairs with `ResolutionFlags` and helps discovery; at call sites the type name is inferred.
+- **`reverseResolve` and `ReverseResolutionResult`:** renaming the call to match the flags. It would change more names for the same consistency.
+- **`ResolutionFlags.ipv4Mapped`,** matching `IPv6.Address.ipv4Mapped`: System uses `v4Mapped` instead, after `AI_V4MAPPED`.
+- **No public initializers on the result types:** tests and mock resolvers need to build results.
 
 Errors:
 
-- **A struct with `code` and `message`:** lost to a per-platform typealias following `SocketError` and `Errno`'s `rawValue` shape.
-- **One struct on all platforms:** lost because on Windows it would duplicate `Win32.SocketError` for values that are Winsock codes.
-- **Throwing `Errno` for `EAI_SYSTEM`:** lost because typed throws needs one type, and converting would mix error domains.
-- **An enum with an associated `Errno`:** lost because it isn't `RawRepresentable` and can't hold unknown codes without a catch-all case.
-- **C-like member names (`noName`, `noData`, `badFlags`):** lost; two names already match `Errno` on Windows, and `noData` would collide with `Errno.noData`.
+- **A struct with `code` and `message`:** System uses a per-platform typealias instead, following `SocketError` and `Errno`'s `rawValue` shape.
+- **One struct on all platforms:** on Windows it would duplicate `Win32.SocketError` for values that are Winsock codes.
+- **Throwing `Errno` for `EAI_SYSTEM`:** typed throws needs one type, and converting would mix error domains.
+- **An enum with an associated `Errno`:** it isn't `RawRepresentable` and can't hold unknown codes without a catch-all case.
+- **C-like member names (`noName`, `noData`, `badFlags`):** two names already match `Errno` on Windows, and `noData` would collide with `Errno.noData`.
 - **A `badHints` member:** not POSIX; `EAI_BADHINTS` is reachable through `rawValue`.
 
 Names:
 
-- **`CInterop.SockLen` and `CInterop.SAFamily`:** lost to `SocketLength` and `AddressFamily`, released `CInterop`'s descriptive style.
-- **A `get` prefix (`NetworkInterface.getName()`):** lost; released System has none.
+- **`CInterop.SockLen` and `CInterop.SAFamily`:** System uses `SocketLength` and `AddressFamily` instead, following released `CInterop`'s descriptive style.
+- **A `get` prefix (`NetworkInterface.getName()`):** released System has no `get` prefixes.
 
 ## Appendix
 

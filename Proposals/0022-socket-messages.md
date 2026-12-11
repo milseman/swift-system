@@ -1087,34 +1087,34 @@ Message types, appends, descriptor passing, batches and `rawTimestamp` exist onl
 
 ## Alternatives considered
 
-- **More `send`/`receive` overloads instead of `sendMessage`/`receiveMessage`.** Lost: the receive result differs (`ReceivedMessage`, not `Int`), and on Windows the two groups reach different socket types (`WSASendMsg`/`WSARecvMsg` datagram and raw only), so distinct names keep availability honest.
-- **`sendmsg`/`recvmsg` as Swift names.** Lost: released System spells out names (`FileDescriptor.duplicate` for `dup`, `seek` for `lseek`).
-- **A single `CInt` raw value for the message type** ([SYS-0019](0019-socket-descriptor.md)'s constant-type shape). Lost: type numbers collide across levels (Linux `SCM_RIGHTS` and `IP_TOS` are both 1).
-- **A `level: ProtocolID` and `type: CInt` pair on each message.** Lost: option names are per-level types, so the pair is one `AncillaryMessageType`.
-- **Only an owning buffer, or only an unsafe view.** Lost: the owning copy-on-write buffer serves the safe calls, and the view serves memory System doesn't own (header-level calls, batches, `IORing`).
-- **Calling the C `CMSG_*` macros.** Lost: Swift doesn't import them, and they disagree at the edges across libcs.
-- **Stopping iteration at a truncated message.** Lost: on Darwin it would leak descriptors already installed.
-- **Throwing `WSAEMSGSIZE` from Windows `receiveMessage`.** Lost: it would differ from Unix and lose the truncated datagram.
-- **If Winsock reports no byte count on `WSAEMSGSIZE`: throwing `.messageTooLong`.** Lost: it drops the datagram, and a count that starts at 0 is already safe.
-- **Zero-filling the span's free capacity before a Windows receive, and advancing by all of it.** Lost: when only the control data is truncated, the datagram fit, and the span would claim bytes that weren't received.
-- **`descriptors` and `closeReceivedDescriptors()` on the unsafe view, documented as the caller's responsibility.** Lost: the view can't know whether `.peek` was passed, and closing what a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input on Darwin). A `descriptors` with a required `peeked:` argument can be added later.
-- **One owning buffer per message for pooled send memory.** Lost to `UnsafeMutableAncillaryMessages`: swift-nio keeps up to 1024 control slots alive in one slab.
-- **Writing `CMsgHdr.type` and `.length` by hand in caller memory.** Lost: it gives up the typed appends' per-platform widths (swift-nio's 4-byte TOS is the one FreeBSD rejects).
-- **Leaving the message-header structs without Swift-named members.** Lost: under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import.
-- **An `init()` on the C structs.** Lost: it would be ambiguous beside the C module's own in files that import both.
-- **Emulating batches on Darwin and Windows.** Lost: emulation hides the per-message system call the batch exists to avoid; Darwin's own batch calls are private.
-- **A timeout parameter on `receiveMessages`.** Lost: on Linux and OpenBSD, `recvmmsg` can't bound the wait for the first datagram.
-- **Safe span forms of vectored I/O.** Lost: `RawSpan` can't be an array element.
-- **`writev`/`readv` for vectored I/O.** Lost: they take no flags and no address.
-- **Caching the `WSARecvMsg` pointer (per process, or per family, type and protocol), and looking up `WSASendMsg` at run time.** Lost: see **Looking up `WSARecvMsg`**. `WSASendMsg` is exported by `ws2_32.dll` and declared in `winsock2.h`, and a call to the export still reaches the socket's own provider, even though its reference page describes looking it up with `WSAIoctl`.
-- **Merging several rights messages into one on OpenBSD.** Lost: it would silently change the caller's layout.
-- **A fix-up helper for Darwin's descriptor leaks.** Lost: it needs `fcntl` (out of scope) and can't close the race.
-- **Reading DSCP with `getsockopt` in the ECN append.** Lost: a system call per send; DSCP 0 matches NIO.
-- **A nicer timestamp type than `timespec`, or the plain name `timestamp`.** Lost to `rawTimestamp`, which keeps the plain name free for a future clock type, as released `Stat` does by naming its `timespec` properties after C (`st_mtim`).
-- **Decoders only where the platform delivers their message, as message types and appends are.** Lost: a cross-platform receive loop would need `#if` around decoders that only read, as swift-nio's needs today around UDP GRO, and on a platform without the message `nil` is already the true answer.
-- **`interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)` in `appendIPv4SourceAddress`.** Lost: a magic value at every call site, which [SYS-0023](0023-socket-options.md)'s multicast calls also reject. `IPv6PacketInfo.interfaceIndex` keeps 0 for "the system chooses" when sending (RFC 3542, section 6.1), because the struct mirrors `in6_pktinfo`, which the kernel fills on receive.
+- **More `send`/`receive` overloads instead of `sendMessage`/`receiveMessage`.** The receive result differs (`ReceivedMessage`, not `Int`), and on Windows the two groups reach different socket types (`WSASendMsg`/`WSARecvMsg` datagram and raw only), so separate names let their availability differ.
+- **`sendmsg`/`recvmsg` as Swift names.** Released System spells out names (`FileDescriptor.duplicate` for `dup`, `seek` for `lseek`).
+- **A single `CInt` raw value for the message type** ([SYS-0019](0019-socket-descriptor.md)'s constant-type shape). Type numbers collide across levels (Linux `SCM_RIGHTS` and `IP_TOS` are both 1).
+- **A `level: ProtocolID` and `type: CInt` pair on each message.** Option names are per-level types, so the pair is one `AncillaryMessageType`.
+- **Only an owning buffer, or only an unsafe view.** The owning copy-on-write buffer serves the safe calls, and the view serves memory System doesn't own (header-level calls, batches, `IORing`).
+- **Calling the C `CMSG_*` macros.** Swift doesn't import them, and they disagree at the edges across libcs.
+- **Stopping iteration at a truncated message.** On Darwin it would leak descriptors already installed.
+- **Throwing `WSAEMSGSIZE` from Windows `receiveMessage`.** It would differ from Unix and lose the truncated datagram.
+- **If Winsock reports no byte count on `WSAEMSGSIZE`: throwing `.messageTooLong`.** It drops the datagram, and a count that starts at 0 is already safe.
+- **Zero-filling the span's free capacity before a Windows receive, and advancing by all of it.** When only the control data is truncated, the datagram fit, and the span would claim bytes that weren't received.
+- **`descriptors` and `closeReceivedDescriptors()` on the unsafe view, documented as the caller's responsibility.** The view can't know whether `.peek` was passed, and closing what a Darwin or FreeBSD peek delivers closes unrelated descriptors (standard input on Darwin). A `descriptors` with a required `peeked:` argument can be added later.
+- **One owning buffer per message for pooled send memory.** System offers `UnsafeMutableAncillaryMessages` instead: swift-nio keeps up to 1024 control slots alive in one slab.
+- **Writing `CMsgHdr.type` and `.length` by hand in caller memory.** It gives up the typed appends' per-platform widths (swift-nio's 4-byte TOS is the one FreeBSD rejects).
+- **Leaving the message-header structs without Swift-named members.** Under `MemberImportVisibility` a `CInterop` typealias doesn't expose C fields, so callers would keep the C import.
+- **An `init()` on the C structs.** It would be ambiguous beside the C module's own in files that import both.
+- **Emulating batches on Darwin and Windows.** Emulation hides the per-message system call the batch exists to avoid; Darwin's own batch calls are private.
+- **A timeout parameter on `receiveMessages`.** On Linux and OpenBSD, `recvmmsg` can't bound the wait for the first datagram.
+- **Safe span forms of vectored I/O.** `RawSpan` can't be an array element.
+- **`writev`/`readv` for vectored I/O.** They take no flags and no address.
+- **Caching the `WSARecvMsg` pointer (per process, or per family, type and protocol), and looking up `WSASendMsg` at run time.** See **Looking up `WSARecvMsg`**. `WSASendMsg` is exported by `ws2_32.dll` and declared in `winsock2.h`, and a call to the export still reaches the socket's own provider, even though its reference page describes looking it up with `WSAIoctl`.
+- **Merging several rights messages into one on OpenBSD.** It would silently change the caller's layout.
+- **A fix-up helper for Darwin's descriptor leaks.** It needs `fcntl` (out of scope) and can't close the race.
+- **Reading DSCP with `getsockopt` in the ECN append.** It would cost a system call per send; DSCP 0 matches NIO.
+- **A nicer timestamp type than `timespec`, or the plain name `timestamp`.** System uses `rawTimestamp` instead, which keeps the plain name free for a future clock type, as released `Stat` does by naming its `timespec` properties after C (`st_mtim`).
+- **Decoders only where the platform delivers their message, as message types and appends are.** A cross-platform receive loop would need `#if` around decoders that only read, as swift-nio's needs today around UDP GRO, and on a platform without the message `nil` is already the true answer.
+- **`interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)` in `appendIPv4SourceAddress`.** It puts a magic value at every call site, which [SYS-0023](0023-socket-options.md)'s multicast calls also reject. `IPv6PacketInfo.interfaceIndex` keeps 0 for "the system chooses" when sending (RFC 3542, section 6.1), because the struct mirrors `in6_pktinfo`, which the kernel fills on receive.
 - **Typed credentials messages.** Deferred: Linux needs `SO_PASSCRED` and a hidden `ucred`, FreeBSD has two schemes, Darwin hides `cmsgcred`, OpenBSD has none; [SYS-0023](0023-socket-options.md)'s peer credentials cover the common need.
-- **`value(as:)` with only the `@unsafe` attribute.** Lost to `unsafeValue(as:)`, following the standard library's `RawSpan.unsafeLoad(as:)`.
+- **`value(as:)` with only the `@unsafe` attribute.** System uses `unsafeValue(as:)` instead, following the standard library's `RawSpan.unsafeLoad(as:)`.
 
 ## Appendix
 
@@ -1204,7 +1204,7 @@ Per member:
 
 On FreeBSD, and for `sendMessages` on 64-bit musl, the C library implements the batch as a loop over `sendmsg`/`recvmsg`, so a batch saves no system calls there; on Linux, Android and OpenBSD each batch is one system call.
 
-### Descriptor footguns
+### Descriptor pitfalls
 
 Descriptor passing:
 - **Darwin leaks descriptors on control truncation.** Every passed descriptor is installed in the receiver's table before the copy-out; descriptors that don't fit stay open with no number visible to the caller. A partially copied message keeps its full `cmsg_len`.

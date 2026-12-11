@@ -494,7 +494,7 @@ extension SocketDescriptor {
   public func isNonBlocking() throws(SocketError) -> Bool
   #endif
 
-  /// Creates a socket in the requested mode; `nonBlocking` wins over `options`.
+  /// Creates a socket in the requested mode; the `nonBlocking` argument takes precedence over `.nonBlocking` in `options`.
   ///
   /// The corresponding C function is `socket` (Windows: `WSASocketW`, then `ioctlsocket` with `FIONBIO`).
   public static func open(
@@ -711,7 +711,7 @@ Either query can become cross-platform later without breaking source; removing o
 - **`receive(filling:)` looping variant**: streams are unbounded and datagrams discrete; `MessageFlags.waitForAll` covers "wait for N bytes".
 - **`MutableRawSpan` for receive**: `OutputRawSpan` models a partial write of the buffer.
 - **A labeled tuple from `pair`** (as `pipe()`'s `readEnd`/`writeEnd`): the two ends are interchangeable.
-- **`getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: lost to `localAddress()`/`peerAddress()` returning values; released System has no `get` prefix and returns values (`stat()`).
+- **`getLocalAddress(into:)`/`getPeerAddress(into:)`, filling an `inout` address**: System uses `localAddress()`/`peerAddress()` instead, which return values; released System has no `get` prefix and returns values (`stat()`).
 - **Overloads per concrete C address type** (`sockaddr_in`, `sockaddr_in6`, ...): one `sockaddr` pointer plus a length covers them all.
 - **`unsafe` in pointer-overload labels**: the pointer type already makes the overload unsafe (SE-0458), and `FileDescriptor.read(into:)` has no such label.
 - **Retrying a Windows `close` that fails with `.wouldBlock`**: `FileDescriptor.close()` never retries.
