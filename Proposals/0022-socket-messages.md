@@ -833,7 +833,8 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 extension SocketDescriptor.AncillaryMessageBuffer {
   /// Appends the IPv4 source address to send from, and optionally the interface.
   ///
-  /// With `interfaceIndex` `nil`, the system chooses the interface. On FreeBSD
+  /// With `interfaceIndex` `nil`, the system sends on the interface its routing
+  /// table picks for the destination, as it does without this message. On FreeBSD
   /// and OpenBSD, which take no interface, it must be `nil`.
   public mutating func appendIPv4SourceAddress(
     _ address: SocketAddress.IPv4.Address,
@@ -871,7 +872,7 @@ Both packet-info structs have public memberwise initializers, as [SYS-0020](0020
 
 Message types and appends exist only where the platform has the message, but the decoders exist everywhere. A decoder only reads, and `nil` is a true answer where the platform never delivers its message, so a cross-platform receive loop like swift-nio's needs no `#if`. `rawTimestamp` is the exception: Windows does deliver a receive timestamp, as a counter this decoder doesn't read (see **Future directions**), so a decoder that always returned `nil` there would mislead.
 
-`appendIPv4SourceAddress` takes `nil` for "the system chooses the interface", as [SYS-0023](0023-socket-options.md)'s multicast calls do, rather than the index 0 that [SYS-0020](0020-socket-addresses-and-resolution.md)'s `NetworkInterface` reserves for "none".
+`appendIPv4SourceAddress` takes `nil` when the caller names no interface, as [SYS-0023](0023-socket-options.md)'s multicast calls do, rather than the index 0 that [SYS-0020](0020-socket-addresses-and-resolution.md)'s `NetworkInterface` reserves for "none".
 
 ### Batches
 
@@ -1134,7 +1135,7 @@ We considered merging several rights messages into one on OpenBSD, but it would 
 
 We considered decoders only where the platform delivers their message, as message types and appends are. A cross-platform receive loop would then need `#if` around decoders that only read, as swift-nio's needs today around UDP GRO, and on a platform without the message, `nil` is already the true answer.
 
-We considered `interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)` in `appendIPv4SourceAddress`. It puts a magic value at every call site, which [SYS-0023](0023-socket-options.md)'s multicast calls also reject. `IPv6PacketInfo.interfaceIndex` keeps 0 for "the system chooses" when sending (RFC 3542, section 6.1), because the struct mirrors `in6_pktinfo`, which the kernel fills on receive.
+We considered `interfaceIndex: NetworkInterface = NetworkInterface(rawValue: 0)` in `appendIPv4SourceAddress`. It puts a magic value at every call site, which [SYS-0023](0023-socket-options.md)'s multicast calls also reject. `IPv6PacketInfo.interfaceIndex` keeps 0 when sending, which lets the kernel pick the outgoing interface (RFC 3542, section 6.1), because the struct mirrors `in6_pktinfo`, which the kernel fills on receive.
 
 We considered reading DSCP with `getsockopt` in the ECN append, but that would cost a system call per send; DSCP 0 matches NIO.
 

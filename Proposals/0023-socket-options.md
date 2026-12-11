@@ -14,17 +14,28 @@
 
 ## Introduction
 
-This proposal is the fifth in the sockets series. It adds getting and setting socket options: `Bool` and integer forms per option level, a bytes escape hatch, a raw form, and typed accessors where the C value type is a trap and a real package uses the option.
+This proposal is the fifth in the sockets series. It adds the calls that read and write socket options: for each option level, `Bool` and integer forms that convert to each option's C width, and bytes forms for everything else; a raw form for any level; and typed accessors for timeouts, linger, the pending error, peer credentials and multicast.
 
-The option levels and names themselves (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option` and `LocalOption`) are [SYS-0019](0019-socket-descriptor.md)'s types; this proposal adds the calls that read and write them.
+The option levels and names (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOption`, `IPOption`, `IPv6Option` and `LocalOption`) come from [SYS-0019](0019-socket-descriptor.md).
 
 ## Motivation
 
-Getting and setting options means `setsockopt`/`getsockopt` with a `void *` and a length, so the caller has to know each option's C type and width per platform: `timeval` on Unix but `DWORD` milliseconds on Windows; `int` on most platforms but one byte on OpenBSD for multicast TTL and loop; ticks rather than seconds for `SO_LINGER` on Darwin; and different credentials options and structs across the Unix platforms.
+In C, every option goes through `setsockopt` and `getsockopt`, which take a `void *` and a length. The caller has to know each option's C type and width on each platform, and the platforms disagree. Most integer options are `int`, but OpenBSD takes a single byte for multicast TTL and loop. Timeouts are a `timeval` on Unix and a `DWORD` of milliseconds on Windows. `SO_LINGER` counts seconds on most platforms and ticks on Darwin. And each Unix platform reports a peer's credentials with its own option and struct.
+
+### Option widths
+
+swift-nio passes integer options as its `SocketOptionValue`, which is `Int` on Linux with glibc and on Android, and `CInt` elsewhere ([`ChannelOption.swift`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/ChannelOption.swift#L21-L28)). Its `setOption` sends as many bytes as the value's type has ([`BaseSocket.swift`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L289-L311)), so on those platforms an `int` option gets 8 bytes. Linux reads the first 4, which is the right value only on a little-endian machine.
+
+With this proposal, the integer forms send each option's C width:
+
+```swift
+try socket.setSocketOption(.receiveBufferSize, to: 1 << 20)
+let size = try socket.socketOption(.receiveBufferSize, as: Int.self)
+```
 
 ### Timeouts
 
-BlueSocket converts milliseconds to a `timeval` by hand, with a `#if` for the width of `tv_usec`; Windows would need yet another path, since there the option takes a `DWORD` of milliseconds. swift-nio works around the 32-bit glibc timeout values Swift can't import ([`BSDSocketAPI.swift:123-135`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L123-L135)).
+BlueSocket converts milliseconds to a `timeval` by hand, with an `#if` for the width of `tv_usec`. Windows would need a third path, since its option takes a `DWORD` of milliseconds. swift-nio has its own workaround for the timeout option names, which glibc defines in a way Swift can't import ([`BSDSocketAPI.swift:123-135`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/BSDSocketAPI.swift#L123-L135)).
 
 [BlueSocket's `setReadTimeout(value:)`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L3360-L3392):
 
@@ -77,30 +88,27 @@ public func setReadTimeout(value: UInt = 0) throws {
 }
 ```
 
-`setReceiveTimeout(_:)` takes a `Duration?` and converts it for each platform, including Windows; `nil` (C's zero) means no timeout.
+`setReceiveTimeout(_:)` takes a `Duration?` and converts it for each platform, including Windows. `nil` means no timeout, which C spells as zero.
 
 ### Peer credentials
 
 grpc-swift-nio-transport reads the credentials of a Unix-domain peer with a different option and C struct on each platform: `LOCAL_PEEREPID` and `LOCAL_PEERCRED`'s `xucred` on Darwin, `SO_PEERCRED`'s `ucred` on Linux. It then checks for "no credentials", which each platform reports in its own way. The kernels differ in what they record, not just in spelling, so System's calls differ by platform too; even so, each of grpc's branches becomes one or two System calls with no C import. The full function, before and after, is in the Appendix (see **Example: grpc's peer credentials**).
 
-### More candidates
-
-> TODO (prose): pick from these if a section needs another example.
-> - Integer options passed as an 8-byte `Int` where C expects `int`: swift-nio's `SocketOptionValue` is `Int` on glibc Linux and Android ([`ChannelOption.swift:21-28`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/ChannelOption.swift#L21-L28)), which works only on little-endian machines. The `Bool` and integer forms send each option's C width.
-> - Multicast TTL and loop widths per platform: swift-nio [`SocketOptionProvider.swift:237-317`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L237-L317).
-> - `SO_LINGER` takes C's `linger` ([`SocketOptionProvider.swift:201`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L201), [`209`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOCore/SocketOptionProvider.swift#L209)), which counts ticks on Darwin; `setLinger(_:)` takes a `Duration?`.
-> - Reading the pending error: swift-nio [`BaseSocketChannel.swift:1146`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocketChannel.swift#L1146), [`SocketChannel.swift:944`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/SocketChannel.swift#L944); BlueSocket [`Socket.swift:1838`](https://github.com/Kitura/BlueSocket/blob/7b23a867008e0027bfd6f4d398d44720707bc8ca/Sources/Socket/Socket.swift#L1838); swift-corelibs-foundation [`CFSocket.c:425`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L425), [`664`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L664), [`2458`](https://github.com/swiftlang/swift-corelibs-foundation/blob/06fda2da7d917f85a0b72ea747f893ad3801b3c4/Sources/CoreFoundation/CFSocket.c#L2458). Becomes `pendingError()`.
-> - `SO_REUSEADDR` means takeover on Windows: FlyingFox swaps to `SO_EXCLUSIVEADDRUSE` there ([`HTTPServer.swift:161-163`](https://github.com/swhitty/FlyingFox/blob/e845dc0a8ed9f0bac42ecc5d218ef6c4e8a8a02b/FlyingFox/Sources/HTTPServer.swift#L161-L163)).
-> - `IPV6_V6ONLY`: swift-nio sets 0 on every IPv6 socket ([`BaseSocket.swift:203-223`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L203-L223)); OpenBSD rejects 0.
-> - `TCP_NODELAY` and `SO_REUSEADDR` through a C `int` in nearly every server package (swift-nio [`Bootstrap.swift:157`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L157), [`862`](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/Bootstrap.swift#L862); hummingbird [`Server.swift:295`](https://github.com/hummingbird-project/hummingbird/blob/f8cf4fece7a4cc797f14f82ab86131f427ed9213/Sources/HummingbirdCore/Server/Server.swift#L295)): plain `setTCPOption(.noDelay, to: true)`.
-
 ## Proposed solution
 
-We add one get and set family per option level (`socketOption`, `tcpOption`, `udpOption`, `ipOption` and `ipv6Option`). Each has `Bool` and integer forms, which convert to the option's C width, and a bytes escape hatch (`RawSpan` in, `OutputRawSpan` out, plus pointer overloads). A raw `(level, name)` form works over bytes. Typed accessors cover timeouts, linger, the pending error, peer credentials and multicast. There are no generic forms over arbitrary `T`; the integer forms are generic over `BinaryInteger`.
+We add a family of get and set calls for each option level: `socketOption`, `tcpOption`, `udpOption`, `ipOption` and `ipv6Option`, with their setters. Each family has a `Bool` form, an integer form generic over `BinaryInteger`, and bytes forms (`RawSpan` in, `OutputRawSpan` out, plus unsafe pointer overloads). The `Bool` and integer forms convert to the option's C width on each platform. A raw form takes any level and name, over bytes. Typed accessors cover the options whose C values are easy to get wrong: timeouts, linger, the pending error, peer credentials and multicast.
+
+```swift
+try socket.setTCPOption(.noDelay, to: true)
+try socket.setReceiveTimeout(.seconds(5))
+try socket.setLinger(.seconds(2))
+```
 
 ## Detailed design
 
-All API is `@_alwaysEmitIntoClient`, and every call throws `SocketError`. The calls are per level, not one overloaded name, because some option names exist at two levels (`.multicastLoop` is on both `IPOption` and `IPv6Option`). Struct-valued options go through the typed accessors or the bytes forms. New API is `@available(System 199, *)` until a release is assigned; entries that take spans or `Duration` add the standard library's availability for those types. The multicast accessors take [SYS-0020](0020-socket-addresses-and-resolution.md)'s `SocketAddress.IPv4.Address`, `IPv6.Address` and `NetworkInterface`.
+Every call throws `SocketError` and is `@_alwaysEmitIntoClient`. New API is `@available(System 199, *)` until a release is assigned, and entries that take spans or `Duration` add the standard library's availability for those types.
+
+The calls are per level, not one overloaded name, because some option names exist at two levels: `.multicastLoop` is on both `IPOption` and `IPv6Option`. Options whose values are structs go through the typed accessors or the bytes forms. The multicast accessors take [SYS-0020](0020-socket-addresses-and-resolution.md)'s `SocketAddress.IPv4.Address`, `IPv6.Address` and `NetworkInterface`.
 
 ### Get and set per level
 
@@ -113,8 +121,9 @@ extension SocketDescriptor {
   /// The corresponding C function is `setsockopt`.
   public func setSocketOption(_ name: SocketOption, to value: Bool) throws(SocketError)
 
-  /// Sets an integer-valued option at the option's C width; traps if `name` is a known non-integer option or `value`
-  /// doesn't fit.
+  /// Sets an integer-valued option at the option's C width.
+  ///
+  /// Traps if `name` is an option System knows isn't an integer, or if `value` doesn't fit the option.
   ///
   /// The corresponding C function is `setsockopt`.
   public func setSocketOption<T: BinaryInteger>(_ name: SocketOption, to value: T) throws(SocketError)
@@ -124,7 +133,9 @@ extension SocketDescriptor {
   /// The corresponding C function is `getsockopt`.
   public func socketOption(_ name: SocketOption, as: Bool.Type) throws(SocketError) -> Bool
 
-  /// Reads an integer-valued option from the length the system reports; traps if the value doesn't fit `T`.
+  /// Reads an integer-valued option, decoding the length the system reports.
+  ///
+  /// Traps if the value doesn't fit `T`.
   ///
   /// The corresponding C function is `getsockopt`.
   public func socketOption<T: BinaryInteger>(_ name: SocketOption, as: T.Type) throws(SocketError) -> T
@@ -291,18 +302,11 @@ extension SocketDescriptor {
 }
 ```
 
-System keeps an internal table of each option's C type and width on each platform, and the integer forms convert to that width. Giving a number to an option known not to be an integer traps, in all builds, as does a value that doesn't fit. Names made with `init(rawValue:)` aren't in the table, so they're sent as C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
+System keeps an internal table of each option's C type and width on each platform, and the `Bool` and integer forms convert to that width. Passing a number for an option the table knows isn't an integer traps, in all builds, and so does a value that doesn't fit the option. A name made with `init(rawValue:)` isn't in the table, so its value is sent as a C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
 
-`LocalOption` gets no per-level calls: its options are get-only, so callers use the raw form, or `peerCredentials()` and Darwin's process ID calls.
+The conversion matters because the platforms handle a wrong width differently. Linux, Darwin and FreeBSD accept an 8-byte value for an `int` option and read its first 4 bytes, which is the wrong value on a big-endian machine. OpenBSD rejects it at the `IPPROTO_IP` and `IPPROTO_IPV6` levels, and takes exactly 1 byte for multicast TTL and loop. Windows documents an error only for a length that's too small.
 
-What the system does with a value of the wrong width:
-
-| Platform | Set an 8-byte value on an `int` option | Get into an 8-byte buffer |
-|---|---|---|
-| Linux | accepted, first 4 bytes read (wrong on big-endian) | writes 4 bytes and reports 4; the upper bytes stay unwritten |
-| Darwin, FreeBSD | accepted, first 4 bytes read | |
-| OpenBSD | `SOL_SOCKET` and TCP accept it; `IPPROTO_IP` and `IPPROTO_IPV6` reject it with `EINVAL`; multicast TTL and loop take exactly 1 byte | |
-| Windows | fails only when the length is too small (docs); larger lengths are undocumented | |
+`LocalOption` has no per-level calls, because its options are get-only. Callers use the raw form, `peerCredentials()`, or Darwin's process ID calls.
 
 ### Raw get and set
 
@@ -340,7 +344,7 @@ extension SocketDescriptor {
 
 ### Typed accessors
 
-The typed accessors are get and set pairs, and methods, because properties can't have throwing setters. They're included only where the C value type is a trap and a package uses the option. Their names have no `get` prefix, following released System. `keepAliveIdle` has no accessor: the integer forms already send seconds on every platform. `reuseAddress` has no accessor either: it uses the `Bool` form, and its doc comment notes the takeover risk on Windows and `exclusiveAddressUse` ([SYS-0019](0019-socket-descriptor.md)). `TCP_INFO`-style structs are deferred.
+The typed accessors are get and set pairs. They're methods, not properties, because a property can't have a throwing setter, and they have no `get` prefix, following released System. There are accessors only for options whose C values are easy to get wrong and that packages use. `keepAliveIdle` has none, because the integer forms already send seconds on every platform. `reuseAddress` has none either: it's a plain flag, set with the `Bool` form, and its doc comment in [SYS-0019](0019-socket-descriptor.md) notes that on Windows it lets another socket take over the port unless `exclusiveAddressUse` is set. Typed values for `TCP_INFO` and similar structs are a future direction.
 
 ```swift
 extension SocketDescriptor {
@@ -349,7 +353,9 @@ extension SocketDescriptor {
   /// The corresponding C constant is `SO_RCVTIMEO`.
   public func receiveTimeout() throws(SocketError) -> Duration?
 
-  /// Sets the receive timeout, or `nil` for none; zero or negative is a precondition failure.
+  /// Sets the receive timeout; `nil` means none.
+  ///
+  /// A zero or negative timeout is a precondition failure.
   ///
   /// The corresponding C constant is `SO_RCVTIMEO`.
   public func setReceiveTimeout(_ timeout: Duration?) throws(SocketError)
@@ -359,7 +365,9 @@ extension SocketDescriptor {
   /// The corresponding C constant is `SO_SNDTIMEO`.
   public func sendTimeout() throws(SocketError) -> Duration?
 
-  /// Sets the send timeout, or `nil` for none; zero or negative is a precondition failure.
+  /// Sets the send timeout; `nil` means none.
+  ///
+  /// A zero or negative timeout is a precondition failure.
   ///
   /// The corresponding C constant is `SO_SNDTIMEO`.
   public func setSendTimeout(_ timeout: Duration?) throws(SocketError)
@@ -369,9 +377,10 @@ extension SocketDescriptor {
   /// The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
   public func linger() throws(SocketError) -> Duration?
 
-  /// Sets how long `close` lingers: `nil` turns lingering off; `.zero` makes `close` reset the connection and discard
-  /// unsent data; other values round up to whole seconds and clamp to the platform maximum; negative is a precondition
-  /// failure.
+  /// Sets how long `close` lingers.
+  ///
+  /// `nil` turns lingering off. `.zero` makes `close` reset the connection and discard unsent data. Other values round
+  /// up to whole seconds and clamp to the platform's maximum. A negative value is a precondition failure.
   ///
   /// The corresponding C constant is `SO_LINGER` (Darwin: `SO_LINGER_SEC`).
   public func setLinger(_ duration: Duration?) throws(SocketError)
@@ -443,7 +452,8 @@ extension SocketDescriptor {
   #if !os(Windows)
   /// Returns the interface for outgoing IPv4 multicast, by address.
   ///
-  /// Returns an address of the interface, or `0.0.0.0` if none is set. On Linux, after the interface is set by index, it returns `0.0.0.0`.
+  /// Returns an address of the interface, or `0.0.0.0` if none is set. On Linux, after the interface is set by index,
+  /// it returns `0.0.0.0`.
   ///
   /// The corresponding C constant is `IP_MULTICAST_IF`.
   public func ipv4MulticastInterface() throws(SocketError) -> SocketAddress.IPv4.Address
@@ -459,7 +469,8 @@ extension SocketDescriptor {
 
   /// Returns the interface for outgoing IPv6 multicast.
   ///
-  /// Returns `nil` if none is set; the system then sends on the interface its routing table picks for the destination.
+  /// Returns `nil` if none is set; the system then sends on the interface its routing table picks for the
+  /// destination.
   ///
   /// The corresponding C constant is `IPV6_MULTICAST_IF`.
   public func ipv6MulticastInterface() throws(SocketError) -> NetworkInterface?
@@ -472,7 +483,9 @@ extension SocketDescriptor {
   ///
   /// The corresponding C constant is `IP_MULTICAST_TTL`.
   public func ipv4MulticastTimeToLive() throws(SocketError) -> Int
-  /// Sets the time to live of outgoing IPv4 multicast; precondition: 0...255.
+  /// Sets the time to live of outgoing IPv4 multicast.
+  ///
+  /// `ttl` must be in 0...255.
   ///
   /// The corresponding C constant is `IP_MULTICAST_TTL`.
   public func setIPv4MulticastTimeToLive(_ ttl: Int) throws(SocketError)
@@ -481,7 +494,9 @@ extension SocketDescriptor {
   ///
   /// The corresponding C constant is `IPV6_MULTICAST_HOPS`.
   public func ipv6MulticastHops() throws(SocketError) -> Int
-  /// Sets the hop limit of outgoing IPv6 multicast; precondition: -1...255, where -1 means the kernel default.
+  /// Sets the hop limit of outgoing IPv6 multicast.
+  ///
+  /// `hops` must be in -1...255, where -1 means the system's default.
   ///
   /// The corresponding C constant is `IPV6_MULTICAST_HOPS`.
   public func setIPv6MulticastHops(_ hops: Int) throws(SocketError)
@@ -510,22 +525,19 @@ extension SocketDescriptor {
 
 extension CInterop {
   /// The C `linger` structure; `LINGER` on Windows (`u_short` fields).
+  ///
   /// No Swift-named members: `l_linger` counts ticks on Darwin.
   public typealias Linger = linger
 }
 ```
 
-IPv4 joins take either an interface index or an interface address, as .NET's `MulticastOption` offers a local address or an interface index.
+Timeouts are a `timeval` on Unix (through the `_NEW` option names on 32-bit Linux with a 64-bit `time_t`) and a `DWORD` of milliseconds on Windows. C's zero, meaning no timeout, is `nil` in both directions. Other values round up to the platform's unit and clamp to its maximum.
 
-`CInterop.Linger` lets code that keeps the C struct in its own API (swift-nio's public `NIOLinger`) drop the C import.
+`linger` uses `SO_LINGER_SEC` on Darwin, because `SO_LINGER` counts ticks there. Values clamp to the platform's maximum, which is as low as about 327 seconds on Darwin. One Windows behavior gets a doc note: `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` if it can't finish immediately, and the handle stays open ([SYS-0021](0021-socket-operations.md)). `CInterop.Linger` lets code that keeps the C struct in its own API, such as swift-nio's public `NIOLinger`, drop its C import.
 
-Timeouts are a `timeval` on Unix (the `_NEW` layout on 32-bit Linux with a 64-bit `time_t`) and `DWORD` milliseconds on Windows. C's zero ("never time out") maps to `nil` both ways, and positive values round up to the platform's unit and clamp to its maximum.
+`pendingError()` is a method because reading `SO_ERROR` clears it. A pending error of 0 is `nil`.
 
-`linger` uses `SO_LINGER_SEC` on Darwin, since `SO_LINGER` counts ticks there. Values clamp to the platform's maximum: about 327 seconds on Darwin (a 16-bit count of hundredths of a second), 32767 seconds on FreeBSD and OpenBSD, any positive `Int32` on Linux, and 65535 seconds on Windows, whose `linger` fields are `u_short`. One Windows behavior gets a doc note: `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` if it can't finish immediately, and the handle stays open ([SYS-0021](0021-socket-operations.md)).
-
-`pendingError()` is a method, because reading `SO_ERROR` clears it; 0 is `nil`.
-
-Multicast joins by interface index or by interface address work on every platform; System uses whichever C form each platform accepts. The IPv4 interface getter returns an address, so it isn't available on Windows, which reports an index. Linux reports the address it was given, so after the index setter it returns 0.0.0.0.
+IPv4 joins take either an interface index or an interface address, as .NET's `MulticastOption` does, and System uses whichever C form each platform accepts. The IPv4 interface getter returns an address, so it isn't available on Windows, which reports an index. Linux reports the address it was given, so after the index setter it returns 0.0.0.0.
 
 ### Peer credentials
 
@@ -644,10 +656,6 @@ extension CInterop {
 
 `getsockopt` and `setsockopt` don't fail with `EINTR` for the options this proposal names.
 
-### Platform availability
-
-Per-platform availability is in the [Appendix](#platform-availability-1).
-
 ## Windows
 
 Windows ships with the same API as Unix. What differs:
@@ -657,8 +665,7 @@ Windows ships with the same API as Unix. What differs:
 - `linger` has `u_short` fields, so at most 65535 seconds.
 - `pendingError()` returns a `Win32.SocketError`.
 - `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). `SO_REUSEPORT` doesn't exist.
-- Keepalive idle and interval need Windows 10 1709 or later; keepalive count needs 1703 or later, at most 255.
-- No peer credentials. Windows' AF_UNIX can report the peer's process ID (`SIO_AF_UNIX_GETPEERPID`), a future direction.
+- No peer credentials. Windows' `AF_UNIX` can report the peer's process ID (`SIO_AF_UNIX_GETPEERPID`), a future direction.
 
 ## Source compatibility
 
@@ -672,7 +679,7 @@ This proposal is additive and ABI-compatible with existing code; all API is `@_a
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-`peerCredentials()` and its members differ by platform and don't exist on Windows (see **Example: grpc's peer credentials** in the Appendix), and option names follow [SYS-0019](0019-socket-descriptor.md)'s per-platform availability, so cross-platform code guards those uses with `#if`.
+`peerCredentials()` and its members differ by platform and don't exist on Windows (see **Example: grpc's peer credentials** in the Appendix), and option names follow [SYS-0019](0019-socket-descriptor.md)'s per-platform availability (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`.
 
 ## Future directions
 
@@ -699,18 +706,17 @@ We'd especially like feedback on how System exposes peer credentials. The platfo
 - **Only the bytes form, with `CInterop.PeerCredentials`**: every caller would decode the struct by hand, including Darwin's `cr_version` and `cr_ngroups` checks.
 - **Leaving peer credentials to a later proposal**: grpc-swift-nio-transport would keep importing Glibc and Darwin for them.
 
-### Other alternatives
+### Generic and bytes-only forms
 
-Option get and set:
-- **The generic `T` form** (including an `@unsafe` generic get and set): a wrong `T` builds an invalid value or sends padding, and beside an `Int` overload a `CInt` or `UInt8` argument picks the generic and sends its own width, one byte to an `int` option.
-- **Bytes only, no typed forms**: every flag and count would need hand encoding at each platform's width (swift-nio sends an 8-byte `Int` on glibc Linux).
-- **Throwing instead of trapping** for non-integer options and values that don't fit: both are programming errors, as in `CInt(x)`, and `SocketError` carries only what the system reports.
-- **A debug-only check for non-integer options**: release builds would send an `int` where the kernel expects a struct, and Windows accepts an integer timeout, so code would work there and fail elsewhere.
-- **One overloaded option call for all levels**: some names exist at two levels (`.multicastLoop`).
-- **Passing `Int` options at Swift's width**: an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
-- **Typed calls for the `local` level**: its options are get-only structs.
+We considered a generic form over any `T`, including an `@unsafe` generic get and set. A wrong `T` builds an invalid value or sends padding bytes. Next to an `Int` overload, a `CInt` or `UInt8` argument would pick the generic form and send its own width, so a `UInt8` would send one byte to an `int` option.
 
-The integer forms' corner cases, each a cost of the typed forms:
+We also considered offering only the bytes forms. Every flag and count would then need encoding by hand at each platform's width, which is the mistake swift-nio makes on glibc Linux (see **Option widths** under Motivation). Passing integers at Swift's width instead has the same problem: an 8-byte value is wrong on big-endian Linux and rejected at OpenBSD's IP levels.
+
+### Trapping on misuse
+
+Passing a number for an option that isn't an integer, or a value too large for the option, traps. We considered throwing instead, but both are programming errors, as they are in `CInt(x)`, and `SocketError` carries only what the system reports. A check only in debug builds would let release builds send an `int` where the kernel expects a struct; Windows accepts an integer timeout, so such code would work there and fail elsewhere.
+
+The integer forms' other corner cases:
 
 | Case | Example | What System does | Alternative, and why not |
 |---|---|---|---|
@@ -723,31 +729,33 @@ The integer forms' corner cases, each a cost of the typed forms:
 | A count read as `Bool` | `socketOption(.receiveBufferSize, as: Bool.self)` | nonzero is `true`, as in C | trap for counts: the table would have to classify flags and counts everywhere |
 | Linux doubles `SO_RCVBUF`/`SO_SNDBUF` | set 4096, get 8192 | passed through, documented | halve on get: the kernel also clamps, so halving doesn't recover the value |
 
-Typed accessors:
-- **Properties for typed accessors**: a property can't have a throwing setter.
-- **`pendingError` as a property**: reading `SO_ERROR` clears it.
-- **Timeouts as non-optional `Duration` with zero meaning "never"**: C's zero means no timeout, so `nil` says it directly.
-- **Linger: throwing on a value too large, as rustix does**: clamping matches the timeouts.
-- **Linger: truncating to whole seconds**: 0.5 s would become an abortive close.
-- **Linger: Go's `SetLinger(sec int)`** (negative for the system default, 0 for abortive): `Duration?` keeps units in the type and `nil` says "off".
-- **`setLinger(_ timeout:)`**: lingering isn't a timeout.
-- **A typed accessor for `reuseAddress`**: the value is a plain flag, and the trap is semantic, so the docs carry it.
-- **A `get` prefix on accessors (`getReceiveTimeout()`)**: released System has no `get` prefix.
-- **A typed `keepAliveIdle` accessor**: the integer forms already send seconds on every platform, and its option name stays in [SYS-0019](0019-socket-descriptor.md); a typed accessor can be added later.
+### One call for all levels
 
-Multicast:
-- **Deferring multicast**: swift-nio joins groups, and the IPv4 join differs on every platform.
-- **IPv4 joins by index only**: swift-nio joins by address, and `ip_mreq` by address is the one form every platform accepts.
-- **IPv4 joins by address only, as Rust's std does**: an address doesn't name one interface when several share it, and IPv6 needs an index anyway.
-- **`ip_mreqn` with `IP_ADD_MEMBERSHIP` everywhere**: Darwin reads it as `ip_mreq` and drops the index.
-- **`MCAST_JOIN_GROUP` everywhere**: OpenBSD has none, and Microsoft's GROUP_REQ page lists no supported client version.
-- **`interface: NetworkInterface = NetworkInterface(rawValue: 0)`**: it puts a magic value at every call site, and [SYS-0020](0020-socket-addresses-and-resolution.md) says 0 means "none".
-- **A static `NetworkInterface.unspecified`**: its 0 would contradict [SYS-0020](0020-socket-addresses-and-resolution.md)'s "none".
-- **An optional parameter on `setIPv6MulticastInterface(_:)`, with `nil` restoring the system's routing-table choice**: Darwin rejects index 0 for `IPV6_MULTICAST_IF`, so `nil` couldn't work there. The parameter can become optional later without breaking callers.
-- **An IPv4 interface getter that returns an index**: Linux doesn't keep the index, so it can only report an address.
-- **`multicastTimeToLive()` and `multicastHops()`, without a family prefix**: System uses `ipv4MulticastTimeToLive()` and `ipv6MulticastHops()` instead, matching the family prefix the loop and interface accessors have.
+A single overloaded call for every level can't work, because some names exist at two levels (`.multicastLoop`). The `local` level gets no per-level calls, because its options are get-only structs.
 
-Scope:
+### Typed accessors
+
+The accessors are methods because a property can't have a throwing setter, and `pendingError` in particular reads and clears `SO_ERROR`. They have no `get` prefix (`getReceiveTimeout()`), because released System has none.
+
+We considered timeouts as a non-optional `Duration` with zero meaning "never", as in C. `nil` says it directly.
+
+For linger, we considered throwing on a value too large, as rustix does; clamping matches the timeouts. Truncating to whole seconds would turn 0.5 seconds into an abortive close, so values round up. Go's `SetLinger(sec int)` uses a negative value for the system default and 0 for an abortive close; `Duration?` keeps the units in the type and says "off" with `nil`.
+
+`reuseAddress` could have a typed accessor, but its value is a plain flag and the risk is in what it means on Windows, so its doc comment carries it. A typed `keepAliveIdle` accessor isn't needed now, because the integer forms already send seconds on every platform; one can be added later.
+
+### Multicast
+
+We considered leaving multicast to a later proposal, as the January draft did. swift-nio joins groups, and the IPv4 join differs across platforms, so it's here.
+
+IPv4 joins take an index or an address. Joining by index only would change what swift-nio's joins do, since they go by address, and `ip_mreq` by address is the one form every platform accepts. Joining by address only, as Rust's standard library does, can't name one interface when several share an address, and IPv6 needs an index anyway. No single C mechanism works everywhere: Darwin reads `ip_mreqn` with `IP_ADD_MEMBERSHIP` as `ip_mreq` and drops the index, OpenBSD has no `MCAST_JOIN_GROUP`, and Microsoft's `GROUP_REQ` page lists no supported client version.
+
+For the interface parameter, a default of `NetworkInterface(rawValue: 0)` would put a magic value at every call site, and a static `NetworkInterface.unspecified` would give 0 a meaning that contradicts [SYS-0020](0020-socket-addresses-and-resolution.md)'s "none".
+
+`setIPv6MulticastInterface(_:)` could take an optional, with `nil` restoring the routing table's choice, but Darwin rejects index 0 for `IPV6_MULTICAST_IF`. The parameter can become optional later without breaking callers. An IPv4 interface getter that returns an index can't work on Linux, which doesn't keep the index.
+
+We considered `multicastTimeToLive()` and `multicastHops()` without a family prefix. System uses `ipv4MulticastTimeToLive()` and `ipv6MulticastHops()`, matching the loop and interface accessors.
+
+### Ownership
 
 Ownership (noncopyable socket types, borrowing access to sockets the program doesn't own, deinit policy) is a separate effort covering all of System's descriptor types; this pitch follows `FileDescriptor`'s copyable model.
 
