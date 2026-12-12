@@ -835,7 +835,9 @@ extension SocketDescriptor.AncillaryMessageBuffer {
   ///
   /// With `interfaceIndex` `nil`, the system sends on the interface its routing
   /// table picks for the destination, as it does without this message. On FreeBSD
-  /// and OpenBSD, which take no interface, it must be `nil`.
+  /// and OpenBSD, which take no interface, it must be `nil`. On Darwin, when
+  /// `interfaceIndex` isn't `nil`, the kernel ignores `address` and picks a source
+  /// address on that interface.
   public mutating func appendIPv4SourceAddress(
     _ address: SocketAddress.IPv4.Address,
     interfaceIndex: NetworkInterface? = nil

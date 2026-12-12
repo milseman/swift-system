@@ -21,6 +21,7 @@ Packages that put process IDs in their API either name a C type or define a wrap
 
 * swift-subprocess defines a public `ProcessIdentifier` per platform. Its `value` is a `pid_t` on [Darwin](https://github.com/swiftlang/swift-subprocess/blob/8f099c6ee12d9b31e1050e9b25daf96bfd7afae4/Sources/Subprocess/Platforms/Subprocess+Darwin.swift#L624) and the [other Unix platforms](https://github.com/swiftlang/swift-subprocess/blob/8f099c6ee12d9b31e1050e9b25daf96bfd7afae4/Sources/Subprocess/Platforms/Subprocess+Unix.swift#L889), and a `DWORD` on [Windows](https://github.com/swiftlang/swift-subprocess/blob/8f099c6ee12d9b31e1050e9b25daf96bfd7afae4/Sources/Subprocess/Platforms/Subprocess+Windows.swift#L964), so its public API names a C type.
 * grpc-swift-nio-transport defines [`UnixDomainSocketCredentials.ProcessID`](https://github.com/grpc/grpc-swift-nio-transport/blob/ab9fd93b1352f0cb720573ac03acf3ba997df017/Sources/GRPCNIOTransportCore/UnixDomainSocketCredentials.swift#L42), its own wrapper over an `Int32`.
+
 System itself needs one next: the Socket Options proposal ([SYS-0023](0023-socket-options.md)) returns process IDs from peer credentials, in `PeerCredentials.processID` and, on Darwin, `peerProcessID()` and `peerEffectiveProcessID()`.
 
 Released System wraps `uid_t` and `gid_t` as `UserID` and `GroupID`. A `ProcessID` in System gives these packages one shared type and lets them drop the C import from their API.

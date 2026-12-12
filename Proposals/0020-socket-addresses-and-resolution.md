@@ -231,7 +231,7 @@ public init(ipAddress: String, port: Int) throws {
 }
 ```
 
-Unlike NIO's code, this version accepts scoped addresses on Windows. Otherwise, the result differs from NIO's in two cases: System rejects leading zeros (`010.1.1.1`), which `inet_pton` accepts on Darwin, OpenBSD and Android, and it accepts the zone `%0`, which NIO rejects (see **Text forms**).
+Unlike NIO's code, this version accepts scoped addresses on Windows. Otherwise, the result differs from NIO's in three cases: System rejects leading zeros (`010.1.1.1`), which `inet_pton` accepts on Darwin, OpenBSD and Android; it accepts the zone `%0`, which NIO rejects; and it accepts an interface-name zone on an address that isn't link-local, such as `2001:db8::1%eth0`, which NIO rejects on Linux and Android (see **Text forms**).
 
 ### Address fields
 
@@ -628,11 +628,11 @@ extension SocketAddress {
 
 `maxPathLength` leaves room for a NUL, so every address System builds is NUL-terminated inside `sun_path`. OpenBSD rejects a full 104-byte path, and FreeBSD rejects one when the length counts the NUL, as System's lengths do. swift-nio's limit is 103 on every platform. Reading accepts longer, unterminated paths returned by the kernel.
 
-Binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD. Windows doesn't autobind (see **Windows**).
+Binding `.unnamed` autobinds to an abstract name on Linux and Android, and fails with `EINVAL` on Darwin and FreeBSD and with `ENOENT` on OpenBSD. An unnamed peer reads back as `isUnnamed` on Darwin, Linux, Android, FreeBSD and OpenBSD. Windows doesn't autobind (see **Windows**).
 
 `Unix` can't represent a Linux abstract name. `SocketAddress` holds one losslessly, and its `unix` property returns `nil` for it (see **Future directions**).
 
-Two `Unix` addresses are equal when their `sun_family` and their `sun_path` bytes up to the first NUL or the capacity match; `sun_len` and any bytes after the NUL are ignored. This is swift-nio's rule. It matters on Darwin, where `getsockname` returns the bytes the binder passed, including any after the NUL.
+Two `Unix` addresses are equal when their `sun_family` and their `sun_path` bytes up to the first NUL or the capacity match; `sun_len` and any bytes after the NUL are ignored. This is swift-nio's rule. It matters on Darwin and FreeBSD, where `getsockname` returns the bytes the binder passed, including any after the NUL.
 
 On Unix, the path's bytes are copied unchanged. On Windows, `sun_path` holds UTF-8, so `init?(_:)` returns `nil` for a path that can't be encoded as UTF-8, such as one with an unpaired surrogate, and reading `path` decodes `sun_path` as UTF-8, replacing invalid bytes with U+FFFD.
 
@@ -697,6 +697,7 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
   /// longer returns `nil` without a lookup.
   ///
   /// The corresponding C function is `if_nametoindex`.
+  @unsafe
   public init?(named name: UnsafePointer<CChar>)
 
   /// Looks up an interface by its name.
@@ -713,6 +714,7 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
   /// Returns `nil` when the lookup fails.
   ///
   /// The corresponding C function is `if_indextoname`.
+  @safe
   public func withName<Result, E: Error>(
     _ body: (UnsafePointer<CChar>) throws(E) -> Result
   ) throws(E) -> Result?
@@ -733,11 +735,11 @@ public struct NetworkInterface: RawRepresentable, Sendable, Hashable, Codable, C
 
 `NetworkInterface` is in this proposal because IPv6 zone text needs it, and [SYS-0023](0023-socket-options.md)'s multicast accessors take it. IPv4 multicast uses interface indices too, so it's a type of its own rather than a method on `IPv6`.
 
-The lookups return optionals instead of throwing, because the C functions can't reliably say why they failed. Windows `if_nametoindex` documents that "it is not possible to determine an error code", and on Linux, glibc and musl open a socket for `ioctl(SIOCGIFINDEX)`, so 0 can mean `EMFILE` as well as "no such interface". The Windows `String` forms could report errors, but return `nil` like the other forms.
+The lookups return optionals instead of throwing, because the C functions can't reliably say why they failed. Windows `if_nametoindex` documents that "it is not possible to determine an error code", and on Linux and Android, glibc, musl and bionic open a socket for `ioctl(SIOCGIFINDEX)`, so 0 can mean `EMFILE` as well as "no such interface". The Windows `String` forms could report errors, but return `nil` like the other forms.
 
 The C-string forms pass bytes unchanged, as `FilePath(platformString:)` does, and the `String` forms are conveniences over them. On Windows the C-string forms take the active code page, so the `String` forms call the wide-character `ConvertInterfaceNameToLuidW` and `ConvertInterfaceLuidToNameW` instead, which Microsoft says are preferred over `if_nametoindex` and `if_indextoname`. `name()` returns `nil` rather than repairing invalid text, because a repaired name wouldn't find the same interface again.
 
-`init?(named:)` checks the name's length before calling `if_nametoindex`. musl copies the name with an unterminated `strncpy`, and the kernel cuts it at 15 bytes, so a long name could match a different interface. glibc already rejects it. On Windows, `ConvertInterfaceNameToLuidW` rejects overlong names itself, so the `String` form checks only for a NUL there.
+`init?(named:)` checks the name's length before calling `if_nametoindex`. musl copies the name with an unterminated `strncpy`, and the kernel cuts it at 15 bytes; bionic cuts it at 15 bytes itself. Either way, a long name could match a different interface. glibc already rejects it. On Windows, `ConvertInterfaceNameToLuidW` rejects overlong names itself, so the `String` form checks only for a NUL there.
 
 ### Name resolution
 
@@ -877,7 +879,7 @@ extension SocketAddress {
 
 On Unix, `hostname` and `service` are passed as UTF-8 C strings, with no IDN encoding. A `hostname` or `service` that contains a NUL throws `.unknownName` before any lookup.
 
-`reverseLookup` always asks for both the host and the service, into buffers of 1025 and 32 bytes (`NI_MAXHOST` and `NI_MAXSERV`; musl and OpenBSD define smaller maxima), and hides the `size_t` buffer lengths of bionic, FreeBSD and OpenBSD. Its strings are non-optional, because without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
+`reverseLookup` always asks for both the host and the service, into buffers of 1025 and 32 bytes (`NI_MAXHOST` and `NI_MAXSERV`; musl and OpenBSD define a smaller `NI_MAXHOST`), and hides the `size_t` buffer lengths of bionic, FreeBSD and OpenBSD. Its strings are non-optional, because without `NI_NAMEREQD`, `getnameinfo` falls back to the numeric form.
 
 `hostname`, `service` and `canonicalName` are decoded from the C library's bytes as UTF-8 (on Windows, from wide strings), and invalid text is replaced with U+FFFD, as swift-corelibs-foundation's `Host` does today. `NetworkInterface.name()` is the exception, for the reason given there.
 
@@ -973,7 +975,7 @@ On Windows, `Win32.SocketError` ([SYS-0019](0019-socket-descriptor.md)) has the 
 
 Equality, hashing and coding use both `rawValue` and `systemError`, and are written explicitly, because the standard library's `RawRepresentable` defaults would use `rawValue` alone. `catch AddressResolutionError.system` still matches any `EAI_SYSTEM`, because `~=` compares `rawValue` only.
 
-On Darwin, the synchronous `getaddrinfo` maps errno-class failures to `EAI_FAIL`, and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS`, because it ignores unknown flags. Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
+On Darwin, the synchronous `getaddrinfo` maps `errno`-class failures to `EAI_FAIL`, and returns `EAI_SYSTEM` only from its asynchronous entry points. It reports an unsupported socket type or protocol as `EAI_BADHINTS` (12), and never returns `EAI_BADFLAGS`, because it ignores unknown flags. Darwin's and FreeBSD's resolvers never return `EAI_NODATA`.
 
 ### Descriptions
 
@@ -1024,7 +1026,7 @@ This proposal is additive and ABI-compatible with existing code.
 
 This feature can be freely adopted and un-adopted in source code without affecting source or ABI compatibility.
 
-Some resolution flags exist only on some platforms (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`. `resolve` blocks, so adopters keep their offload threads. One visible difference: for IPv4-compatible IPv6 addresses, `description` follows RFC 5952, which differs from the `inet_ntop` of Darwin, glibc and the BSDs.
+Some resolution flags exist only on some platforms (see **Platform availability** in the Appendix), so cross-platform code guards those uses with `#if`. `resolve` blocks, so adopters keep their offload threads. One visible difference: for IPv4-compatible IPv6 addresses, `description` follows RFC 5952, which differs from the `inet_ntop` of Darwin, glibc, Android and the BSDs.
 
 ## Future directions
 
@@ -1079,7 +1081,7 @@ We also considered representing Linux abstract names in `Unix` now. `Unix` would
 
 ### Interface lookups
 
-We considered throwing interface lookups. But Windows `if_nametoindex` can't report an error, and on Linux a 0 can mean `EMFILE`, so a thrown error couldn't be relied on. Passing long names through to `if_nametoindex` would let musl and the kernel cut a name at 15 bytes and match a different interface, so `init?(named:)` returns `nil` first.
+We considered throwing interface lookups. But Windows `if_nametoindex` can't report an error, and on Linux a 0 can mean `EMFILE`, so a thrown error couldn't be relied on. Passing long names through to `if_nametoindex` would let musl and the kernel, or bionic, cut a name at 15 bytes and match a different interface, so `init?(named:)` returns `nil` first.
 
 On Windows, the `String` forms could have called the ANSI functions, which use the active code page, or accepted only ASCII, but Microsoft doesn't document that the interface names Windows generates are ASCII. They call the wide-character functions instead.
 

@@ -81,7 +81,7 @@ func accept(setNonBlocking: Bool = false) throws -> Socket? {
 }
 ```
 
-`accept(nonBlocking:)` uses `accept4` where the OS has it, and otherwise sets the mode itself and closes the new socket if that fails, so the `#if`s and the cleanup go away. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). Errors other than would-block throw `SocketError` here; NIO would still convert them to its own `IOError`, as its wrappers do today, and that conversion is left out. NIO's `makeSocket` has the same shape: `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)` replaces its creation and non-blocking steps, and its `IPV6_V6ONLY` setup stays as it is.
+`accept(nonBlocking:)` uses `accept4` where the OS has it, and otherwise sets the mode itself and closes the new socket if that fails, so the `#if`s and the cleanup go away. `SocketDescriptor(rawValue:)` takes NIO's handle type on every platform (`CInt` on Unix, `SOCKET` on Windows). Errors other than would-block throw `SocketError` here; NIO would still convert them to its own `IOError`, as its wrappers do today, and that conversion is left out. On Darwin, `fcntl` sometimes fails with `EINVAL` when setting the mode; NIO turns that into `NIOFcntlFailedError` and keeps the listening socket open, so its conversion would map `EINVAL` from `accept(nonBlocking:)` the same way. NIO's `makeSocket` has the same shape: `SocketDescriptor.open(_:_:protocol:options:nonBlocking:)` replaces its creation and non-blocking steps, and its `IPV6_V6ONLY` setup stays as it is.
 
 ### SIGPIPE
 
@@ -576,8 +576,8 @@ Before macOS 11 and iOS 14, Darwin ignores `MSG_NOSIGNAL`; to suppress the signa
 | `accept4(..., 0)` | n/a | blocking | blocking | blocking | n/a |
 | Non-blocking `connect` | `.nowInProgress` | `.nowInProgress`; `AF_UNIX` to a full backlog gives `.wouldBlock` | `.nowInProgress` | `.nowInProgress` | `.wouldBlock`; `select` reports failure in exceptfds |
 | Finishing a connect | wait for writability, then read `SO_ERROR` | same | same | same | same, but a failure shows in exceptfds |
-| Broken connection on send | `.brokenPipe`; before macOS 11 and iOS 14, `SIGPIPE` unless `noSigPipe` is set | `.brokenPipe` | `.brokenPipe` | `.brokenPipe` | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
-| `close` and `EINTR` | possible while lingering; the descriptor is released anyway | never | as Darwin | as Darwin | non-blocking with linger: can fail with `.wouldBlock`, and the handle stays open |
+| Broken connection on send | `.brokenPipe`; before macOS 11 and iOS 14, `SIGPIPE` unless `noSigPipe` is set | `.connectionReset` if the peer reset the connection and that hasn't been reported yet, otherwise `.brokenPipe` | `.brokenPipe` | `.brokenPipe` | `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`; no signal |
+| `close` and `EINTR` | possible while lingering; the descriptor is released anyway. If the signal handler has `SA_RESTART`, the kernel restarts `close`, which then throws `EBADF` | never | possible while lingering; the descriptor is released anyway | as Darwin | non-blocking with linger: can fail with `.wouldBlock`, and the handle stays open |
 | `accept`, `send`, `recv` under `SA_RESTART` | restarted | restarted, unless `SO_RCVTIMEO`/`SO_SNDTIMEO` is set | restarted | restarted | n/a |
 | Datagram larger than the buffer | truncated silently; `receiveMessage` reports `.dataTruncated` ([SYS-0022](0022-socket-messages.md)) | same; with `MSG_TRUNC` as an input flag, returns the full length | as Linux | as Darwin | buffer filled, then `WSAEMSGSIZE` |
 | Unbound `listen` / `getsockname` (IP sockets) | autobinds; wildcard | autobinds; wildcard | as Darwin | as Darwin | `WSAEINVAL` for both |
@@ -608,7 +608,7 @@ The table lists the codes callers commonly branch on, per operation. The same na
 | `send`, `send(_:to:)` | `EAGAIN`, `EPIPE`, `ECONNRESET`, `EMSGSIZE`, `ENOBUFS`, `ENOTCONN`, `EDESTADDRREQ`, `EINTR`, `EACCES`, `ENETUNREACH`, `EHOSTUNREACH` | `WSAEWOULDBLOCK`, `WSAECONNRESET`, `WSAECONNABORTED`, `WSAENETRESET`, `WSAESHUTDOWN`, `WSAEMSGSIZE`, `WSAENOBUFS`, `WSAENOTCONN`, `WSAETIMEDOUT`, `WSAEHOSTUNREACH`, `WSAEACCES` |
 | `receive`, `receive(into:sender:)` | `EAGAIN`, `ECONNRESET`, `ECONNREFUSED` (connected UDP: an earlier send drew ICMP port unreachable), `ENOTCONN`, `ETIMEDOUT`, `EINTR`, `ENOBUFS` | `WSAEWOULDBLOCK`, `WSAECONNRESET` (UDP: an earlier send drew ICMP port unreachable), `WSAECONNABORTED`, `WSAENETRESET`, `WSAEMSGSIZE` (datagram truncated; Unix instead returns the truncated length), `WSAESHUTDOWN`, `WSAETIMEDOUT`, `WSAENOTCONN` |
 | `shutdown` | `ENOTCONN`, `EINVAL` | `WSAENOTCONN`, `WSAEINVAL`, `WSAECONNABORTED`, `WSAECONNRESET` |
-| `close` | `EBADF`; `EINTR` (Darwin, FreeBSD, OpenBSD only, while lingering; descriptor released); `EIO` | `WSAENOTSOCK`, `WSAEWOULDBLOCK` (handle still open), `WSAEINTR` |
+| `close` | `EBADF` (also on Darwin and OpenBSD when an interrupted linger is restarted under `SA_RESTART`); `EINTR` (Darwin, FreeBSD, OpenBSD only, while lingering; descriptor released); `EIO` | `WSAENOTSOCK`, `WSAEWOULDBLOCK` (handle still open), `WSAEINTR` |
 | `localAddress()` | `EBADF`, `ENOTSOCK`, `ENOBUFS`, `EINVAL` | `WSAEINVAL` (not bound; Unix returns a wildcard address), `WSAEFAULT` |
 | `peerAddress()` | `ENOTCONN`, `EINVAL` | `WSAENOTCONN`, `WSAEFAULT` |
 | `setNonBlocking` | `EBADF` | `WSAEINVAL` (`setNonBlocking(false)` while `WSAEventSelect`/`WSAAsyncSelect` is active), `WSAENOTSOCK`, `WSAEFAULT` |
@@ -624,7 +624,7 @@ Can each call fail with `EINTR`?
 | `accept`, `accept4` | yes | yes | yes | yes | yes |
 | `connect` | yes (continues asynchronously) | yes, never restarted | yes; restarted under `SA_RESTART` unless `SO_SNDTIMEO` | yes, never restarted | yes, never restarted |
 | `send`, `sendto`, `recv`, `recvfrom` | yes (only before any data) | yes | yes | yes | yes |
-| `close` | unspecified | while lingering only; descriptor released | never | while lingering only; descriptor released | while lingering only; descriptor released |
+| `close` | unspecified | while lingering only; descriptor released; under `SA_RESTART`, restarted and throws `EBADF` | never | while lingering only; descriptor released | while lingering only; descriptor released; under `SA_RESTART`, restarted and throws `EBADF` |
 | `fcntl` `F_GETFL`/`F_SETFL` | no | no | no | no | no |
 
 ## Windows
@@ -694,7 +694,7 @@ We'd especially like feedback on how `send` handles `SIGPIPE`.
 
 We'd also like feedback on whether `readableByteCount()` and `isAtOutOfBandMark()` should exist beyond Windows.
 
-- **`readableByteCount()` on every platform**, through `ioctl(FIONREAD)` on Unix, as .NET's [`Socket.Available`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.available) does. On a stream socket, every platform reports the unread bytes. On a datagram socket the answer differs: Linux reports the next datagram's size; FreeBSD, OpenBSD and Windows report all queued data; Darwin reports all queued bytes, counting each datagram's address too. [GLib](https://gitlab.gnome.org/GNOME/glib/merge_requests/70) reads it for datagram sockets only on Linux for this reason. A cross-platform version would have to document the difference, or apply only to stream sockets.
+- **`readableByteCount()` on every platform**, through `ioctl(FIONREAD)` on Unix, as .NET's [`Socket.Available`](https://learn.microsoft.com/en-us/dotnet/api/system.net.sockets.socket.available) does. On a stream socket, every platform reports the unread bytes. On a datagram socket the answer differs: Linux reports the next datagram's size; FreeBSD, OpenBSD and Windows report all queued data; Darwin reports all queued bytes, counting each datagram's address and any ancillary data too. [GLib](https://gitlab.gnome.org/GNOME/glib/merge_requests/70) reads it for datagram sockets only on Linux for this reason. A cross-platform version would have to document the difference, or apply only to stream sockets.
 - **`isAtOutOfBandMark()` on every platform**, through `ioctl(SIOCATMARK)` or `sockatmark()`. It reports on TCP urgent data, which [RFC 9293](https://www.rfc-editor.org/rfc/rfc9293.html#section-3.8.5) says new applications SHOULD NOT use, and Android's C library leaves out `sockatmark`.
 - **Neither query**: Windows code would keep calling `ioctlsocket` through `WinSDK` for these two.
 - **A raw `ioctlsocket` wrapper**: it has only three commands, and `FIONBIO` is already `setNonBlocking`. On Unix, `ioctl` applies to every kind of descriptor, so a wrapper belongs with file control for `FileDescriptor` (see **Future directions**).

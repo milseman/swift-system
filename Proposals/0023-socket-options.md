@@ -346,7 +346,7 @@ extension SocketDescriptor {
 
 ### Typed accessors
 
-The typed accessors are get and set pairs. They're methods, not properties, because a property can't have a throwing setter, and they have no `get` prefix, following released System. There are accessors only for options whose C values are easy to get wrong and that packages use. `keepAliveIdle` has none, because the integer forms already send seconds on every platform. `reuseAddress` has none either: it's a plain flag, set with the `Bool` form, and its doc comment in [SYS-0019](0019-socket-descriptor.md) notes that on Windows it lets another socket take over the port unless `exclusiveAddressUse` is set. Typed values for `TCP_INFO` and similar structs are a future direction.
+The typed accessors are get and set pairs. They're methods, not properties, because a property can't have a throwing setter, and they have no `get` prefix, following released System. There are accessors only for options whose C values are easy to get wrong and that packages use. `keepAliveIdle` has none, because the integer forms already send seconds on every platform that has the option. `reuseAddress` has none either: it's a plain flag, set with the `Bool` form, and its doc comment in [SYS-0019](0019-socket-descriptor.md) notes that on Windows it lets another socket take over the port unless `exclusiveAddressUse` is set. Typed values for `TCP_INFO` and similar structs are a future direction.
 
 ```swift
 extension SocketDescriptor {
@@ -743,17 +743,17 @@ We considered timeouts as a non-optional `Duration` with zero meaning "never", a
 
 For linger, we considered throwing on a value too large, as rustix does; clamping matches the timeouts. Truncating to whole seconds would turn 0.5 seconds into an abortive close, so values round up. Go's `SetLinger(sec int)` uses a negative value for the system default and 0 for an abortive close; `Duration?` keeps the units in the type and says "off" with `nil`.
 
-`reuseAddress` could have a typed accessor, but its value is a plain flag and the risk is in what it means on Windows, so its doc comment carries it. A typed `keepAliveIdle` accessor isn't needed now, because the integer forms already send seconds on every platform; one can be added later.
+`reuseAddress` could have a typed accessor, but its value is a plain flag and the risk is in what it means on Windows, so its doc comment carries it. A typed `keepAliveIdle` accessor isn't needed now, because the integer forms already send seconds on every platform that has the option; one can be added later.
 
 ### Multicast
 
-We considered leaving multicast to a later proposal, as the January draft did. swift-nio joins groups, and the IPv4 join differs across platforms, so it's here.
+We considered leaving multicast to a later proposal. swift-nio joins groups, and the IPv4 join differs across platforms, so it's here.
 
 IPv4 joins take an index or an address. Joining by index only would change what swift-nio's joins do, since they go by address, and `ip_mreq` by address is the one form every platform accepts. Joining by address only, as Rust's standard library does, can't name one interface when several share an address, and IPv6 needs an index anyway. No single C mechanism works everywhere: Darwin reads `ip_mreqn` with `IP_ADD_MEMBERSHIP` as `ip_mreq` and drops the index, OpenBSD has no `MCAST_JOIN_GROUP`, and Microsoft's `GROUP_REQ` page lists no supported client version.
 
 For the interface parameter, a default of `NetworkInterface(rawValue: 0)` would put a magic value at every call site, and a static `NetworkInterface.unspecified` would give 0 a meaning that contradicts [SYS-0020](0020-socket-addresses-and-resolution.md)'s "none".
 
-`setIPv6MulticastInterface(_:)` could take an optional, with `nil` restoring the routing table's choice, but Darwin rejects index 0 for `IPV6_MULTICAST_IF`. The parameter can become optional later without breaking callers. An IPv4 interface getter that returns an index can't work on Linux, which doesn't keep the index.
+`setIPv6MulticastInterface(_:)` could take an optional, with `nil` restoring the routing table's choice, but Darwin rejects index 0 for `IPV6_MULTICAST_IF`. The parameter can become optional later without breaking callers. An IPv4 interface getter that returns an index can't work on Linux, whose `IP_MULTICAST_IF` reports only the address it was given.
 
 We considered `multicastTimeToLive()` and `multicastHops()` without a family prefix. System uses `ipv4MulticastTimeToLive()` and `ipv6MulticastHops()`, matching the loop and interface accessors.
 
@@ -832,7 +832,7 @@ Ownership (noncopyable socket types, borrowing access to sockets the program doe
   }
 ```
 
-With this proposal, given the channel's socket as a `SocketDescriptor` (NIO channels don't expose it):
+With this proposal, given the channel's socket as a `SocketDescriptor` (NIO hands it out on the event loop through `withUnsafeTransportIfAvailable`):
 
 ```swift
   internal func unixDomainSocketPeerCredentials() async -> UnixDomainSocketCredentials? {
@@ -875,7 +875,7 @@ With this proposal, given the channel's socket as a `SocketDescriptor` (NIO chan
   }
 ```
 
-The platform branches stay, because the platforms differ, but each is one or two System calls with no C import, and the struct decoding (`xucred`'s version and group count, the C field names) is System's. The checks that remain are grpc's own choices about what counts as "no credentials". Behavior is unchanged on every platform: Linux keeps pid 0, and FreeBSD and OpenBSD still report none.
+The platform branches stay, because the platforms differ, but each is one or two System calls with no C import, and the struct decoding (`xucred`'s version and group count, the C field names) is System's. The checks that remain are grpc's own choices about what counts as "no credentials". Behavior is unchanged on Darwin and Linux, and Linux keeps pid 0.
 
 ### Swift API to C mappings
 
