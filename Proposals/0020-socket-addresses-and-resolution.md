@@ -27,7 +27,7 @@ This proposal gives these structs and functions Swift types and names. Where the
 
 ### Name resolution
 
-[swift-nio's `getaddrinfo` resolver](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L196) has one code path for Windows and one for everything else. They do the same thing, but on Windows the host and port are converted to wide strings, the results come back as an `ADDRINFOW` list freed with `FreeAddrInfoW`, and the error text comes from `gai_strerrorA`, which Microsoft documents as not thread-safe:
+[swift-nio's `getaddrinfo` resolver](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/GetaddrinfoResolver.swift#L138-L196) has one code path for Windows and one for everything else. They do the same thing, but on Windows the host and port are converted to wide strings, the results come back as an `ADDRINFOW` list freed with `FreeAddrInfoW`, and the error text comes from `gai_strerrorA`, which formats every message into one static buffer shared by all threads, so Microsoft documents it as not thread-safe:
 
 ```swift
 private func resolveBlocking(host: String, port: Int) {
@@ -299,6 +299,8 @@ Entries with an unsafe type in their signature are written `@unsafe`. `withUnsaf
 | `CInterop.InAddr` | `in_addr` | `IN_ADDR` |
 | `CInterop.In6Addr` | `in6_addr` | `IN6_ADDR` |
 
+The aliases give each C type one spelling on every platform, so System's signatures, and code that passes these structs to System, need no `#if`. Reading a struct's fields still needs the platform's C module; the views below give access to them without it.
+
 `addrinfo` and `ADDRINFOW` get no alias, because resolution copies its results into Swift values.
 
 The scalar aliases (`SocketLength`, `AddressFamily`) follow released `CInterop`'s descriptive names, such as `DeviceID` for `dev_t`; the struct aliases, such as `SockAddr`, follow `CInterop.Stat`.
@@ -496,7 +498,7 @@ extension SocketAddress {
     /// The flow label: the low 20 bits of `sin6_flowinfo`.
     ///
     /// The struct stores it in network byte order. Setting it keeps the other
-    /// bits of `sin6_flowinfo`. The value must be less than `1 << 20`.
+    /// bits of `sin6_flowinfo`. The value must be less than `1 << 20`; a larger value traps.
     public var flowLabel: UInt32 { get set }
 
     /// `sin6_scope_id`: an interface index for link-local scope.
@@ -1011,12 +1013,12 @@ Resolution:
 Errors:
 
 - `AddressResolutionError` is `Win32.SocketError`: the `EAI_*` codes are Winsock codes, and so are the calls' other failures, such as `WSANOTINITIALISED`.
-- `description` uses `FormatMessageW`, not `gai_strerrorA`, which Microsoft documents as not thread-safe.
+- `description` calls `FormatMessageW` with a buffer of its own, not `gai_strerrorA`, which formats into one static buffer shared by all threads (Microsoft documents it as not thread-safe).
 - `.system`, `.bufferOverflow`, `systemError` and `init(systemError:)` are Unix only.
 
 ## Source compatibility
 
-This proposal is additive and source-compatible with existing code. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases. A file that imports both System and NIOCore and uses the unqualified name `SocketAddress` becomes ambiguous and has to qualify it, as `NIOCore.SocketAddress` or `SystemPackage.SocketAddress`. Inside NIO's own modules, NIO's `SocketAddress` shadows System's, so NIO code keeps compiling.
+This proposal is additive. It adds three top-level names, `SocketAddress`, `NetworkInterface` and `AddressResolutionError`, plus `CInterop` aliases. One existing pattern needs a change: a file that imports System and another module that declares `SocketAddress`, such as swift-nio's NIOCore or FlyingFox's FlyingSocks, and uses the unqualified name becomes ambiguous and has to qualify it, as `NIOCore.SocketAddress` or `SystemPackage.SocketAddress`. Inside those packages' own modules, their `SocketAddress` shadows System's, so their code keeps compiling.
 
 ## ABI compatibility
 
@@ -1033,7 +1035,7 @@ Some resolution flags exist only on some platforms (see **Platform availability*
 - **String literals for IP addresses**, such as `let a: SocketAddress.IPv4 = "127.0.0.1:8080"`, trapping on bad text as released `FilePath.Component` and `FilePath.Root` literals do. An IPv6 literal would accept only a numeric zone, so that a literal never looks up an interface. Adding the conformance later is compatible.
 - **Linux abstract names** for Unix-domain sockets. `SocketAddress` already holds them losslessly, so an addition such as `SocketAddress(unixAbstractName:)` or `isUnixAbstract` would be purely additive.
 - **Enumerating network interfaces** (`getifaddrs`, `GetAdaptersAddresses`), with their flags and link-layer addresses, and **the host name** (`gethostname`). Windows models enumeration differently, as adapters with address lists, and Android has `getifaddrs` only from API 24.
-- **`Codable` address types.** `Stat` isn't `Codable` either, and adding the conformance later is compatible.
+- **`Codable` address types.** Encoding the C struct's bytes wouldn't be portable: the layouts differ across platforms, and so do the family values (`AF_INET6` is 10 on Linux, 30 on Darwin and 23 on Windows), so an address encoded on one platform would decode as a different one on another. A portable encoding, such as the text forms, is a separate design choice, and adding the conformance later is compatible.
 - **Skipping the host or the service in `reverseLookup`**, which would save a lookup in `/etc/services` when only the host name is wanted.
 - **vsock and Hyper-V socket addresses**, which this proposal doesn't cover.
 
@@ -1065,7 +1067,7 @@ We also considered offering only `withUnsafePointer`. But editing an address in 
 
 We considered wrapping `inet_pton` and `inet_ntop` instead of parsing and printing addresses in Swift. But the C functions don't agree: Darwin, OpenBSD and Android accept `010.1.1.1` while glibc, musl and FreeBSD reject it, and platforms differ in how they print some IPv6 addresses and zones. With System's own parser and printer, a string means the same address on every platform, and an address prints the same way everywhere.
 
-The parser is strict on purpose. It rejects leading zeros and the older `inet_aton` forms such as `127.1`, so every string it accepts means the same address to every platform's `inet_pton`. Accepting more later would be compatible.
+The parser is strict on purpose. It rejects leading zeros and the older `inet_aton` forms such as `127.1`, because C parsers disagree about them. `inet_aton` reads `010.1.1.1` as octal, 8.1.1.1, while `inet_pton` reads it as 10.1.1.1 on Darwin, OpenBSD and Android and rejects it on glibc, musl and FreeBSD. Code that checks an address with one parser and connects with another can then reach an address it never checked. [Go](https://github.com/golang/go/issues/30999) and [Python](https://bugs.python.org/issue36384) changed their parsers to reject leading zeros for this reason (CVE-2021-29923 and CVE-2021-29921). Every string System accepts means the same address to every platform's `inet_pton` and `inet_aton`. Accepting more later would be compatible.
 
 `description` prints zones as numbers, never as interface names. Looking up a name would make `description` do I/O, and its output would differ from host to host. There's no separate `addressString` property, because `address.description` already gives the text.
 

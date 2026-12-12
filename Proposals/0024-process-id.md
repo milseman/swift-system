@@ -83,6 +83,9 @@ extension ProcessID {
   /// typically the system's init process,
   /// so this value can change over the life of the process.
   ///
+  /// On Linux, a process whose parent is outside its PID namespace, such as a
+  /// container's first process, gets 0.
+  ///
   /// The corresponding C function is `getppid`.
   public static var parent: ProcessID { get }
 }
@@ -141,7 +144,7 @@ This feature can be freely adopted and un-adopted in source code without affecti
 
 ## Future directions
 
-* A type for a process descriptor or handle (a pidfd on Linux, Android and FreeBSD; a process `HANDLE` on Windows), which refers to one process for as long as it's open.
+* A type for a process descriptor or handle (a pidfd on Linux and Android, a process descriptor from `pdfork` on FreeBSD, a process `HANDLE` on Windows), which refers to one process for as long as it's open.
 * Process group IDs. On Unix, `CInterop.ProcessID` is already documented as the type for both process and process group IDs.
 
 ## Alternatives considered
@@ -156,4 +159,4 @@ We considered a fixed integer raw value, `Int32` or `Int`. But the C type differ
 
 ### One type for IDs and handles
 
-We considered one type that also carries a process descriptor or handle, as swift-subprocess's `ProcessIdentifier` does: it holds a pidfd on Linux, Android and FreeBSD, and process and thread `HANDLE`s on Windows, which it must close. But a process ID is a plain value that anyone can copy, and the system can give it to a new process once the old one is gone, while a descriptor or handle refers to one process for as long as it's open. Keeping `ProcessID` a plain value lets it be `Sendable`, `Hashable` and `Codable` with no cleanup, and leaves ownership to a separate type.
+We considered one type that also carries a process descriptor or handle, as swift-subprocess's `ProcessIdentifier` does: it holds a pidfd on Linux and Android, a process descriptor on FreeBSD, and process and thread `HANDLE`s on Windows, which it must close. But a process ID is a plain value that anyone can copy, and the system can give it to a new process once the old one is gone, while a descriptor or handle refers to one process for as long as it's open. Keeping `ProcessID` a plain value lets it be `Sendable`, `Hashable` and `Codable` with no cleanup, and leaves ownership to a separate type.
