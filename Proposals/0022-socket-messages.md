@@ -186,7 +186,7 @@ See the **Appendix** for a table of Swift API to C mappings.
 
 All API is `@_alwaysEmitIntoClient`, except the `description` properties, which follow [SYS-0019](0019-socket-descriptor.md)'s. Every operation throws `SocketError`. Entries with unsafe types in their signatures are marked `@unsafe`, following SE-0458. New API is `@available(System 199, *)` until a release is assigned, and entries that take spans add the standard library's span availability in package builds.
 
-On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `sendMessages`) passes `MSG_NOSIGNAL` along with the caller's flags, as [SYS-0021](0021-socket-operations.md)'s `send` does, so a broken connection throws `.brokenPipe` instead of raising `SIGPIPE`. This is an open question in SYS-0021; feedback is welcome there.
+On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `sendMessages`) passes `MSG_NOSIGNAL` along with the caller's flags, as [SYS-0021](0021-socket-operations.md)'s `send` does, so a send that would raise `SIGPIPE` throws `.brokenPipe` instead. This is an open question in SYS-0021; feedback is welcome there.
 
 ### Message operations
 
@@ -194,8 +194,8 @@ On Unix, every send in this proposal (`sendMessage`, the vectored `send` and `se
 extension SocketDescriptor {
   /// Sends bytes with ancillary data.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg`.
   public func sendMessage(
@@ -207,8 +207,8 @@ extension SocketDescriptor {
 
   /// Sends bytes with ancillary data to an address.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg`.
   public func sendMessage(
@@ -266,7 +266,6 @@ extension SocketDescriptor {
 
 extension SocketDescriptor {
   /// The result of a message receive.
-  @frozen
   public struct ReceivedMessage: Sendable, Hashable {
     /// The byte count `recvmsg` returned; with Linux `MSG_TRUNC` as an input
     /// flag, the datagram's full length.
@@ -291,8 +290,8 @@ extension SocketDescriptor {
   ///
   /// Passing more than `maximumBufferCount` buffers throws `.messageTooLong`.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg`.
   @unsafe
@@ -307,8 +306,8 @@ extension SocketDescriptor {
 
   /// Receives into several buffers, with an optional sender and raw control bytes.
   ///
-  /// `ancillary` must be aligned for `CInterop.CMsgHdr`; `senderLength` is
-  /// the capacity in and the address length out.
+  /// `ancillary` must be aligned for `CInterop.CMsgHdr`, or this traps.
+  /// `senderLength` is the capacity in and the address length out.
   ///
   /// The corresponding C function is `recvmsg`.
   @unsafe
@@ -323,8 +322,8 @@ extension SocketDescriptor {
 
   /// Sends using a caller-built message header, unchanged.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg`.
   @unsafe
@@ -362,8 +361,8 @@ extension SocketDescriptor {
 extension SocketDescriptor {
   /// Sends from several buffers.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg` (Windows: `WSASend`).
   @unsafe
@@ -375,8 +374,8 @@ extension SocketDescriptor {
 
   /// Sends from several buffers to an address.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmsg` (Windows: `WSASendTo`).
   @unsafe
@@ -503,7 +502,7 @@ extension SocketDescriptor {
 
     /// IPv6 packet information (`in6_pktinfo`).
     ///
-    /// The corresponding C constant is `IPV6_PKTINFO`.
+    /// The corresponding C constant is `IPV6_PKTINFO` (Darwin: `IPV6_3542PKTINFO`).
     public static var ipv6PacketInfo: AncillaryMessageType { get }
 
     /// The IPv6 traffic class.
@@ -685,7 +684,7 @@ extension SocketDescriptor {
   /// the encoding counterpart of `UnsafeAncillaryMessages`.
   @unsafe
   public struct UnsafeMutableAncillaryMessages {
-    /// Writes into `bytes`, which must be aligned for `cmsghdr`.
+    /// Writes into `bytes`, which must be aligned for `cmsghdr`; otherwise this traps.
     public init(_ bytes: UnsafeMutableRawBufferPointer)
 
     /// The bytes encoded so far (what `msg_controllen` will be).
@@ -694,7 +693,7 @@ extension SocketDescriptor {
     /// The encoded prefix, for a message header's control buffer.
     public var encodedBytes: UnsafeMutableRawBufferPointer { get }
 
-    /// Appends a message with the given payload; it must fit.
+    /// Appends a message with the given payload; traps if it doesn't fit.
     public mutating func appendMessage(_ type: AncillaryMessageType, bytes: RawSpan)
   }
 }
@@ -733,7 +732,6 @@ extension SocketDescriptor.AncillaryMessageBuffer.Message {
 
 extension SocketDescriptor {
   /// IPv4 packet information.
-  @frozen
   public struct IPv4PacketInfo: Hashable, Sendable {
     /// The packet's destination address (`ipi_addr`).
     public var destination: SocketAddress.IPv4.Address
@@ -750,7 +748,6 @@ extension SocketDescriptor {
   }
 
   /// IPv6 packet information (`in6_pktinfo`).
-  @frozen
   public struct IPv6PacketInfo: Hashable, Sendable {
     /// The destination when received, the source when sent (`ipi6_addr`).
     public var address: SocketAddress.IPv6.Address
@@ -784,7 +781,7 @@ extension SocketDescriptor {
 
 // Decoders. Each returns nil when the message is a different type or the
 // wrong size, or where the platform never delivers it. Every decoder except
-// `rawTimestamp` exists on every platform. The same decoders, except
+// `rawTimestamp` and `descriptors` exists on every platform. The same decoders, except
 // `descriptors`, exist on UnsafeAncillaryMessages.Message.
 extension SocketDescriptor.AncillaryMessageBuffer.Message {
   /// The IPv4 packet information in this message.
@@ -835,7 +832,7 @@ extension SocketDescriptor.AncillaryMessageBuffer {
   ///
   /// With `interfaceIndex` `nil`, the system sends on the interface its routing
   /// table picks for the destination, as it does without this message. On FreeBSD
-  /// and OpenBSD, which take no interface, it must be `nil`. On Darwin, when
+  /// and OpenBSD, which take no interface, it must be `nil`, or this traps. On Darwin, when
   /// `interfaceIndex` isn't `nil`, the kernel ignores `address` and picks a source
   /// address on that interface.
   public mutating func appendIPv4SourceAddress(
@@ -872,7 +869,7 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 
 Both packet-info structs have public memberwise initializers, as [SYS-0020](0020-socket-addresses-and-resolution.md)'s result types do. `ExplicitCongestionNotification` covers IPv4 and IPv6 alike.
 
-Message types and appends exist only where the platform has the message, but the decoders exist everywhere. A decoder only reads, and `nil` is a true answer where the platform never delivers its message, so a cross-platform receive loop like swift-nio's needs no `#if`. `rawTimestamp` is the exception: Windows does deliver a receive timestamp, as a counter this decoder doesn't read (see **Future directions**), so a decoder that always returned `nil` there would mislead.
+Message types and appends exist only where the platform has the message, except that `appendExplicitCongestionNotification` takes only `.ipv6` on OpenBSD and `appendIPv4SourceAddress` needs `interfaceIndex` to be `nil` on FreeBSD and OpenBSD. The decoders exist everywhere, except `descriptors`, which isn't on Windows. A decoder only reads, and `nil` is a true answer where the platform never delivers its message, so a cross-platform receive loop like swift-nio's needs no `#if`. `rawTimestamp` is the exception: Windows does deliver a receive timestamp, as a counter this decoder doesn't read (see **Future directions**), so a decoder that always returned `nil` there would mislead.
 
 `appendIPv4SourceAddress` takes `nil` when the caller names no interface, as [SYS-0023](0023-socket-options.md)'s multicast calls do, rather than the index 0 that [SYS-0020](0020-socket-addresses-and-resolution.md)'s `NetworkInterface` reserves for "none".
 
@@ -884,8 +881,8 @@ extension SocketDescriptor {
   /// Sends several messages in one call. Returns the number sent; each
   /// message's `msg_len` is set.
   ///
-  /// On Unix, passes `MSG_NOSIGNAL`, so a broken connection throws
-  /// `Errno.brokenPipe` instead of raising `SIGPIPE`.
+  /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
+  /// throws `Errno.brokenPipe` instead.
   ///
   /// The corresponding C function is `sendmmsg`.
   @unsafe
@@ -975,7 +972,7 @@ extension CInterop.MsgHdr {
 }
 
 extension CInterop.IOVec {
-  /// An `iovec` (Windows: `WSABUF`) over `buffer`; on Windows its count must fit `UInt32`.
+  /// An `iovec` (Windows: `WSABUF`) over `buffer`; on Windows, traps if its count doesn't fit `UInt32`.
   @unsafe public init(_ buffer: UnsafeMutableRawBufferPointer)
 
   /// `iov_base` and `iov_len` (Windows: `buf` and `len`).
@@ -1099,7 +1096,7 @@ We considered more `send` and `receive` overloads instead of new names. But the 
 
 ### Message types
 
-We considered a single `CInt` raw value for the message type, the shape of [SYS-0019](0019-socket-descriptor.md)'s constant types. But type numbers collide across levels: on Linux, `SCM_RIGHTS` and `IP_TOS` are both 1. A separate `level: ProtocolID` and `type: CInt` on each message would work, but option names are already per-level types, so the pair is one `AncillaryMessageType`.
+We considered a single `CInt` raw value for the message type, the shape of [SYS-0019](0019-socket-descriptor.md)'s constant types. But type numbers collide across levels: on Linux, `SCM_RIGHTS` and `IP_TOS` are both 1. A separate `level: OptionLevel` and `type: CInt` on each message would work, but option names are already per-level types, so the pair is one `AncillaryMessageType`.
 
 ### Buffers and views
 
@@ -1231,7 +1228,7 @@ Per member:
 | `udpSegmentSize` (send) | udp | no | `UDP_SEGMENT` | no | no | no |
 | `udpReceivedSegmentSize` | udp | no | `UDP_GRO` | no | no | `UDP_COALESCED_INFO` |
 
-On FreeBSD, and for `sendMessages` on 64-bit musl, the C library implements the batch as a loop over `sendmsg`/`recvmsg`, so a batch saves no system calls there; on Linux, Android and OpenBSD each batch is one system call.
+On FreeBSD, and for `sendMessages` on 64-bit musl, the C library implements the batch as a loop over `sendmsg`/`recvmsg`, so a batch saves no system calls there; elsewhere, each batch is one system call.
 
 ### Descriptor pitfalls
 

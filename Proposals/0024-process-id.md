@@ -155,7 +155,7 @@ We considered adding only `CInterop.ProcessID`, with no wrapper type. That would
 
 ### A fixed integer raw value
 
-We considered a fixed integer raw value, `Int32` or `Int`. But the C type differs by platform (`pid_t` on Unix, `DWORD` on Windows), so a fixed integer type would need a conversion at every call into C. `CInterop.ProcessID` matches the platform exactly.
+We considered a fixed integer raw value, `Int32` or `Int`. But `pid_t` is `Int32` on Unix and Windows' `DWORD` is unsigned, so a fixed type would need a conversion on one side. `CInterop.ProcessID` matches each platform, as `CInterop.UserID` does.
 
 ### One type for IDs and handles
 

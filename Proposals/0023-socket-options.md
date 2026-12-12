@@ -22,7 +22,7 @@ The option levels and names (`OptionLevel`, `SocketOption`, `TCPOption`, `UDPOpt
 
 ## Motivation
 
-In C, every option goes through `setsockopt` and `getsockopt`, which take a `void *` and a length. The caller has to know each option's C type and width on each platform, and the platforms disagree. Most integer options are `int`, but OpenBSD takes a single byte for multicast TTL and loop. Timeouts are a `timeval` on Unix and a `DWORD` of milliseconds on Windows. `SO_LINGER` counts seconds on most platforms and ticks on Darwin. And each Unix platform reports a peer's credentials with its own option and struct.
+In C, every option goes through `setsockopt` and `getsockopt`, which take a `void *` and a length. The caller has to know each option's C type and width on each platform, and the platforms disagree. Most integer options are `int`, but OpenBSD takes a single byte for multicast TTL and loop. Timeouts are a `timeval` on Unix and a `DWORD` of milliseconds on Windows. `SO_LINGER` counts seconds on most platforms and ticks on Darwin. And Unix platforms report a peer's credentials with two different options and three different structs.
 
 ### Option widths
 
@@ -487,7 +487,7 @@ extension SocketDescriptor {
   public func ipv4MulticastTimeToLive() throws(SocketError) -> Int
   /// Sets the time to live of outgoing IPv4 multicast.
   ///
-  /// `ttl` must be in 0...255.
+  /// `ttl` must be in 0...255; other values trap.
   ///
   /// The corresponding C constant is `IP_MULTICAST_TTL`.
   public func setIPv4MulticastTimeToLive(_ ttl: Int) throws(SocketError)
@@ -498,7 +498,7 @@ extension SocketDescriptor {
   public func ipv6MulticastHops() throws(SocketError) -> Int
   /// Sets the hop limit of outgoing IPv6 multicast.
   ///
-  /// `hops` must be in -1...255, where -1 means the system's default.
+  /// `hops` must be in -1...255, where -1 asks for the default; other values trap.
   ///
   /// The corresponding C constant is `IPV6_MULTICAST_HOPS`.
   public func setIPv6MulticastHops(_ hops: Int) throws(SocketError)
@@ -535,7 +535,7 @@ extension CInterop {
 
 Timeouts are a `timeval` on Unix (through the `_NEW` option names on 32-bit Linux with a 64-bit `time_t`) and a `DWORD` of milliseconds on Windows. C's zero, meaning no timeout, is `nil` in both directions. Other values round up to the platform's unit and clamp to its maximum.
 
-`linger` uses `SO_LINGER_SEC` on Darwin, because `SO_LINGER` counts ticks there. Values clamp to the platform's maximum, which is as low as about 327 seconds on Darwin. One Windows behavior gets a doc note: `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` if it can't finish immediately, and the handle stays open ([SYS-0021](0021-socket-operations.md)). `CInterop.Linger` lets code that keeps the C struct in its own API, such as swift-nio's public `NIOLinger`, drop its C import.
+`linger` uses `SO_LINGER_SEC` on Darwin, because `SO_LINGER` counts ticks there. Values clamp to the platform's maximum, which is as low as about 327 seconds on Darwin. `close()`'s doc comment in SYS-0021 notes one Windows behavior: `close` on a non-blocking socket with a nonzero linger fails with `.wouldBlock` if it can't finish immediately, and the handle stays open ([SYS-0021](0021-socket-operations.md)). `CInterop.Linger` lets code that keeps the C struct in its own API, such as swift-nio's public `NIOLinger`, drop its C import.
 
 `pendingError()` is a method because reading `SO_ERROR` clears it. A pending error of 0 is `nil`.
 
@@ -666,6 +666,7 @@ Winsock's socket options follow the BSD ones closely, and this proposal gives Wi
 - `IP_MULTICAST_LOOP` takes effect on the receiving socket, not the sending one.
 - `linger` has `u_short` fields, so at most 65535 seconds.
 - `pendingError()` returns a `Win32.SocketError`.
+- `ipv4MulticastInterface()` isn't available, because Windows reports the interface as an index.
 - `SO_REUSEADDR` lets a second socket bind a port already in use unless the holder set `SO_EXCLUSIVEADDRUSE` (a takeover risk). `SO_REUSEPORT` doesn't exist.
 - No peer credentials. Windows' `AF_UNIX` can report the peer's process ID (`SIO_AF_UNIX_GETPEERPID`), a future direction.
 
@@ -729,7 +730,7 @@ The integer forms' other corner cases:
 | Value too large for the option | `UInt64.max` to an `int` option; 300 to OpenBSD's TTL | traps | throw: an error the system never reported; truncate: a value the caller didn't pass |
 | Value too large for `T` | `socketOption(.receiveBufferSize, as: UInt8.self)` | traps | clamp or truncate: a value the kernel didn't report |
 | A count read as `Bool` | `socketOption(.receiveBufferSize, as: Bool.self)` | nonzero is `true`, as in C | trap for counts: the table would have to classify flags and counts everywhere |
-| Linux doubles `SO_RCVBUF`/`SO_SNDBUF` | set 4096, get 8192 | passed through, documented | halve on get: the kernel also clamps, so halving doesn't recover the value |
+| Linux doubles `SO_RCVBUF`/`SO_SNDBUF` | set 4096, get 8192 | passed through | halve on get: the kernel also clamps, so halving doesn't recover the value |
 
 ### One call for all levels
 

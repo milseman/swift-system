@@ -606,7 +606,7 @@ extension SocketDescriptor {
     public static var controlTruncated: MessageFlags { get }
 
     #if !os(Windows)
-    /// Don't raise `SIGPIPE` on a broken connection; the send throws
+    /// Don't raise `SIGPIPE`; a send that would raise it throws
     /// `Errno.brokenPipe` instead. Darwin: macOS 11 and iOS 14 and later;
     /// earlier kernels ignore it and still raise `SIGPIPE`.
     ///

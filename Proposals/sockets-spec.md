@@ -478,7 +478,7 @@ Following `CInterop.Stat` naming (swift-system `CInterop.swift:88`) and the Janu
 ### 6.3 `SocketAddress` [P2] (Proposed)
 
 ```swift
-@frozen public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
+public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
   // Stored (internal, @usableFromInline): _storage: CInterop.SockAddrStorage, then _length: CInterop.SocketLength.
 
   public init()                                   // empty: length 0, family .unspecified
@@ -503,7 +503,7 @@ Following `CInterop.Stat` naming (swift-system `CInterop.swift:88`) and the Janu
 }
 ```
 
-- **Layout:** `@frozen`, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. The struct is larger on OpenBSD (256-byte storage).
+- **Layout:** not `@frozen` (Settled 2026-12-12, Michael: a 136-byte value is passed indirectly anyway, and `@frozen` would fix the layout in the SDK for little gain; released System's `FilePath` isn't `@frozen` either). The same applies to `ResolutionHints`, `ResolvedAddress`, `ReverseLookupResult`, and §12's `ReceivedMessage`, `IPv4PacketInfo` and `IPv6PacketInfo`; `RawRepresentable` wrappers over C types and constants stay `@frozen`. Internally, storage first, then the length, so a pointer to the storage is a valid `sockaddr *` of `capacity` bytes. The struct is larger on OpenBSD (256-byte storage).
 - **`init(address:length:)`:** copies bytes as given; it doesn't validate the family or rewrite `sa_len`. A length above `capacity` traps (it can't come from a kernel for any supported family: the largest is a Linux `AF_UNIX` name at 2 + 108 + 1 = 111 bytes, `af_unix.c:369`). On Windows and 32-bit Android (where `socklen_t` is `int32_t`, bionic `sys/types.h:111-113`), a negative length traps. Unsafe by its `UnsafePointer` parameter and written `@unsafe` (Notation, memory safety rules 1 and 5). It zero-fills the storage beyond `length`, the same guarantee the output-length rule gives.
 - **Output-length rule:** `init(unsafeUninitializedCapacity:)` zeroes the storage and passes `capacity` as the length before `body` runs. After `body` returns, the length is clamped to `0...capacity`. If `body` throws, the initializer throws. Its doc says a failed C call must throw: a body that returns normally after a failure produces an all-zero address of `capacity` bytes. Zeroing means a short kernel write never leaves stale bytes for the typed views in 6.4 to read. `withUnsafeMutablePointer` passes the current contents and length, and clamps the length to `0...capacity` afterward. It is for editing an existing address; to receive one (`accept`, `recvfrom`, `getsockname`), use `init(unsafeUninitializedCapacity:)`, which passes `capacity` (an empty address would pass length 0, and the kernel would write nothing).
 - **`family` uses `Domain` (Settled; rationale: the addresses rationale notes, section 1.1).** `Domain.rawValue` is `CInt`, which holds every `sa_family_t` value on every platform. `family` is get-only, so no truncation to Darwin's or the BSDs' 8-bit field can happen through `SocketAddress`.
@@ -742,7 +742,7 @@ Rationale: the addresses rationale notes (see Sources). Resolution stays in pitc
 
 ```swift
 extension SocketAddress {
-  @frozen public struct ResolutionHints: Sendable, Hashable {
+  public struct ResolutionHints: Sendable, Hashable {
     public var family: SocketDescriptor.Domain?            // nil: AF_UNSPEC
     public var socketType: SocketDescriptor.ConnectionType? // nil: 0 (any)
     public var `protocol`: SocketDescriptor.ProtocolID?    // nil: 0 (any)
@@ -767,7 +767,7 @@ extension SocketAddress {
     public static var addressConfigured: ResolutionFlags { get } // AI_ADDRCONFIG
   }
 
-  @frozen public struct ResolvedAddress: Sendable, Hashable {
+  public struct ResolvedAddress: Sendable, Hashable {
     public let family: SocketDescriptor.Domain        // ai_family
     public let socketType: SocketDescriptor.ConnectionType   // ai_socktype
     public let `protocol`: SocketDescriptor.ProtocolID       // ai_protocol
@@ -778,7 +778,7 @@ extension SocketAddress {
   }
 
   /// Blocks the calling thread. The corresponding C function is `getaddrinfo`.
-  public static func resolve(hostname: String? = nil, service: String? = nil,
+  public static func resolve(hostname: String?, service: String? = nil,
                              hints: ResolutionHints = ResolutionHints())
     throws(AddressResolutionError) -> [ResolvedAddress]
 
@@ -797,7 +797,7 @@ extension SocketAddress {
     public static var nameRequired: ReverseResolutionFlags { get }     // NI_NAMEREQD
   }
 
-  @frozen public struct ReverseLookupResult: Sendable, Hashable {
+  public struct ReverseLookupResult: Sendable, Hashable {
     public let hostname: String
     public let service: String
     public init(hostname: String, service: String)
@@ -1003,7 +1003,7 @@ func peerAddress() throws(SocketError) -> SocketAddress                         
 - **`receive(into: inout OutputRawSpan)`:** precondition: the span has free capacity (a zero-length receive returns 0, which reads as end of stream, and discards a datagram). The span advances by min(returned count, free capacity). The return value is the kernel's count, which with Linux `MSG_TRUNC` as an input flag is the datagram's full length. On Windows, a datagram larger than the buffer throws `.messageTooLong` (`WSAEMSGSIZE`) after Winsock has filled the buffer, and the span doesn't advance; `receiveMessage` (§12.1) reports truncation in its flags instead. The unsafe buffer overloads return the kernel's count unchanged, documented the same way.
 - **Would-block:** on a non-blocking socket, `send`, `receive`, `accept` and `connect` throw `.wouldBlock` (or `.nowInProgress` for `connect` on Unix), as `FileDescriptor.read` does. Typed throws make this allocation-free. Non-throwing variants returning `nil` (NIO's shape) are an alternative considered.
 - **Passed descriptors on Darwin:** a `receive` on a Unix-domain socket whose peer sent descriptors (`SCM_RIGHTS`) installs them all and then discards their numbers, so they leak until the process exits. Linux, FreeBSD and OpenBSD discard them without installing (12.8). When a peer may pass descriptors, receive with `receiveMessage` and an ancillary buffer.
-- **SIGPIPE (Settled 2026-12-07; flagged in the pitch as an open question for feedback):** on Unix, sending on a connection the peer has closed raises `SIGPIPE`, which by default ends the process with no error. Every send passes `MSG_NOSIGNAL` along with the caller's flags on Unix (Linux, Android, FreeBSD, OpenBSD; Darwin from macOS 11 and iOS 14): `send` and `send(_:to:)` in all their forms here, and §12's `sendMessage`, vectored `send` and `sendMessages`. A broken connection throws `.brokenPipe` (POSIX: `EPIPE` is still returned). There is no way to get the signal back from `send` (a Future direction); a write through `fileDescriptor` still raises it. Darwin before macOS 11 and iOS 14 ignores the flag; `noSigPipe` covers it. `MessageFlags.noSignal` stays (§2) and is redundant with System's sends. Alternatives considered, in the pitch's own `SIGPIPE` subsection: pass-through (C, `FileDescriptor.write`, the January draft), not chosen because swift-nio, BlueSocket, swifter and FlyingFox all opt out, as do Rust (`SIGPIPE` ignored before `main`; `MSG_NOSIGNAL` on Linux and the BSDs, `SO_NOSIGPIPE` on Darwin), Python and Go, and because moving from pass-through to suppression after release would silently change shipped behavior, while adding a way back to the signal later is additive; `SO_NOSIGPIPE` at `open` (covers old macOS, but not sockets System didn't create, and Linux, Android and OpenBSD lack it); a parameter to get the signal back (no known need; additive later); ignoring the signal process-wide (a library shouldn't). Evidence: `claude/sockets-0021-open-questions-research.md` in the system-next project. Mechanisms per platform: §13.
+- **SIGPIPE (Settled 2026-12-07; flagged in the pitch as an open question for feedback):** on Unix, sending on a connection the peer has closed raises `SIGPIPE`, which by default ends the process with no error. Every send passes `MSG_NOSIGNAL` along with the caller's flags on Unix (Linux, Android, FreeBSD, OpenBSD; Darwin from macOS 11 and iOS 14): `send` and `send(_:to:)` in all their forms here, and §12's `sendMessage`, vectored `send` and `sendMessages`. A send that would raise `SIGPIPE` throws `.brokenPipe` instead (POSIX: `EPIPE` is still returned); on Linux, the first send after a reset throws `.connectionReset`, as the per-platform table says. There is no way to get the signal back from `send` (a Future direction); a write through `fileDescriptor` still raises it. Darwin before macOS 11 and iOS 14 ignores the flag; `noSigPipe` covers it. `MessageFlags.noSignal` stays (§2) and is redundant with System's sends. Alternatives considered, in the pitch's own `SIGPIPE` subsection: pass-through (C, `FileDescriptor.write`, the January draft), not chosen because swift-nio, BlueSocket, swifter and FlyingFox all opt out, as do Rust (`SIGPIPE` ignored before `main`; `MSG_NOSIGNAL` on Linux and the BSDs, `SO_NOSIGPIPE` on Darwin), Python and Go, and because moving from pass-through to suppression after release would silently change shipped behavior, while adding a way back to the signal later is additive; `SO_NOSIGPIPE` at `open` (covers old macOS, but not sockets System didn't create, and Linux, Android and OpenBSD lack it); a parameter to get the signal back (no known need; additive later); ignoring the signal process-wide (a library shouldn't). Evidence: `claude/sockets-0021-open-questions-research.md` in the system-next project. Mechanisms per platform: §13.
 - **Windows:**
   - All lengths are 32-bit `int`, so buffers are clamped to `Int32.max`.
   - `pair` is unavailable: Winsock has no `socketpair`. A loopback emulation (as Foundation does) could come later as layer 2. The result is unlabeled because the two ends are interchangeable (unlike `pipe()`'s `readEnd`/`writeEnd`).
@@ -1269,7 +1269,7 @@ func receiveMessage(into buffer: inout OutputRawSpan, sender: inout SocketAddres
     // The span advances by min(byteCount, free capacity) (§8). Zero free capacity is allowed
     // here, unlike receive(into:), because zero-length datagrams and control-only receives are valid.
 
-@frozen public struct ReceivedMessage: Sendable, Hashable {
+public struct ReceivedMessage: Sendable, Hashable {
   public var byteCount: Int            // recvmsg's return value; with Linux MSG_TRUNC as an input flag,
                                        // the datagram's full length, which can exceed what was written
   public var flags: MessageFlags       // msg_flags: .dataTruncated, .controlTruncated, .endOfRecord, .outOfBand, ...
@@ -1509,7 +1509,7 @@ Consequences:
 
 These are extensions on `AncillaryMessageBuffer` and `UnsafeMutableAncillaryMessages` (appends), on `AncillaryMessageBuffer` and `UnsafeAncillaryMessages` (buffer-level searches), and on both `Message` types (decoders), except that the descriptor decoder and `closeReceivedDescriptors()` exist only on the owning buffer (below). Each decoder returns `nil` when the message is a different type or the wrong size. P2 host types are §6.4's `SocketAddress.IPv4.Address` and `SocketAddress.IPv6.Address`. `IPv4PacketInfo`, `IPv6PacketInfo` and `ExplicitCongestionNotification` nest under `SocketDescriptor`, like every §12 type. `IPv4PacketInfo.destination` is named for its role (it is receive-only and sits beside `localAddress`); `IPv6PacketInfo.address` is the destination when received and the source when sent. Both packet-info structs get public memberwise initializers (Proposed), as `ResolvedAddress` does (§7.1): a public struct's implicit initializer is internal, so outside System `appendIPv6PacketInfo(_:)` couldn't be called (compile check). The same applies to every public struct whose fields are public (Proposed).
 
-**Decoders exist on every platform (Settled 2026-12-09, Michael).** Every decoder except `rawTimestamp` is declared everywhere and returns `nil` where the platform never delivers its message (12.3's table shows where each arrives); message types and appends exist only where the platform has the message. A decoder only reads, so a cross-platform receive loop (swift-nio's `ControlMessageParser`) needs no `#if`. `rawTimestamp` stays Unix-only because Windows delivers a timestamp counter it doesn't read (12.6). Widening availability later would have been compatible; narrowing it would not. Alternatives considered: decoders only where their message exists, as before (the pitch 4 Motivation example then didn't compile on Darwin, FreeBSD or OpenBSD).
+**Decoders exist on every platform (Settled 2026-12-09, Michael).** Every decoder except `rawTimestamp` and `descriptors` (not on Windows) is declared everywhere and returns `nil` where the platform never delivers its message (12.3's table shows where each arrives); message types and appends exist only where the platform has the message. A decoder only reads, so a cross-platform receive loop (swift-nio's `ControlMessageParser`) needs no `#if`. `rawTimestamp` stays Unix-only because Windows delivers a timestamp counter it doesn't read (12.6). Widening availability later would have been compatible; narrowing it would not. Alternatives considered: decoders only where their message exists, as before (the pitch 4 Motivation example then didn't compile on Darwin, FreeBSD or OpenBSD).
 
 **`appendIPv4SourceAddress` interface (Settled 2026-12-09, Michael):** `interfaceIndex: NetworkInterface? = nil`, where `nil` names no interface and the system sends on the one its routing table picks, as §10's multicast calls take `NetworkInterface? = nil`. Alternatives considered: `NetworkInterface = NetworkInterface(rawValue: 0)`, the magic value §10 rejects (6.8: 0 means "none"). `IPv6PacketInfo.interfaceIndex` stays non-optional, mirroring `in6_pktinfo`; 0 there means the kernel chooses when sending (RFC 3542 section 6.1). On Darwin, a nonzero `ipi_ifindex` takes precedence and the kernel ignores `ipi_spec_dst`, sending from an address on that interface (xnu `udp_usrreq.c:1530-1545`); Linux uses both fields. The doc comment says so.
 
@@ -1528,7 +1528,7 @@ mutating func closeReceivedDescriptors() -> Int                          // Anci
                                                                         // after a Darwin or FreeBSD peek
 
 // IPv4 packet info
-@frozen struct IPv4PacketInfo: Hashable, Sendable {
+struct IPv4PacketInfo: Hashable, Sendable {
   var destination: SocketAddress.IPv4.Address       // ipi_addr
   var localAddress: SocketAddress.IPv4.Address?     // ipi_spec_dst (Unix); nil on Windows
   var interfaceIndex: NetworkInterface              // ipi_ifindex (6.8)
@@ -1545,7 +1545,7 @@ mutating func appendIPv4SourceAddress(_ address: SocketAddress.IPv4.Address, int
     // IP_SENDSRCADDR on FreeBSD and OpenBSD, where interfaceIndex must be nil (precondition)
 
 // IPv6 packet info (in6_pktinfo, the same layout everywhere)
-@frozen struct IPv6PacketInfo: Hashable, Sendable {
+struct IPv6PacketInfo: Hashable, Sendable {
   var address: SocketAddress.IPv6.Address            // ipi6_addr: destination received, source to send
   var interfaceIndex: NetworkInterface               // ipi6_ifindex (6.8)
   public init(address: SocketAddress.IPv6.Address, interfaceIndex: NetworkInterface)
@@ -2003,7 +2003,7 @@ The Unix column is the POSIX ERRORS list, filtered to the codes adopters branch 
 
 | Operation | Unix (commonly returned) | Windows (commonly returned) |
 |---|---|---|
-| `open` (socket) | `EAFNOSUPPORT`, `EPROTONOSUPPORT`, `EPROTOTYPE`, `EMFILE`, `ENFILE`, `ENOBUFS`, `EACCES` | `WSANOTINITIALISED`, `WSAEAFNOSUPPORT`, `WSAEPROTONOSUPPORT`, `WSAEPROTOTYPE`, `WSAESOCKTNOSUPPORT`, `WSAEMFILE`, `WSAENOBUFS`, `WSAEINVAL` |
+| `open` (socket) | `EAFNOSUPPORT`, `EPROTONOSUPPORT`, `EPROTOTYPE`, `EMFILE`, `ENFILE`, `ENOBUFS`, `EACCES` | `WSASYSNOTREADY`, `WSAEAFNOSUPPORT`, `WSAEPROTONOSUPPORT`, `WSAEPROTOTYPE`, `WSAESOCKTNOSUPPORT`, `WSAEMFILE`, `WSAENOBUFS`, `WSAEINVAL` |
 | `pair` | `EAFNOSUPPORT`, `EOPNOTSUPP`, `EPROTONOSUPPORT`, `EMFILE`, `ENFILE` | n/a |
 | `bind` | `EADDRINUSE`, `EADDRNOTAVAIL`, `EACCES`, `EINVAL` (already bound); `AF_UNIX`: `ENOENT`, `EROFS`, `ENAMETOOLONG`, `EADDRINUSE` (path exists); Linux and FreeBSD `AF_UNIX`: `EINTR` | `WSAEADDRINUSE`, `WSAEADDRNOTAVAIL`, `WSAEACCES`, `WSAEINVAL`, `WSAEFAULT`, `WSAENOBUFS` |
 | `listen` | `EINVAL`, `EOPNOTSUPP`, `EDESTADDRREQ`; Linux also `EADDRINUSE` (autobind at listen, `inet_connection_sock.c:1364`) | `WSAEINVAL` (**not bound**: Windows does not autobind on listen, `nf-winsock2-listen.md:74-76`), `WSAEADDRINUSE`, `WSAEISCONN`, `WSAEOPNOTSUPP`, `WSAEMFILE`, `WSAENOBUFS` |
@@ -2018,7 +2018,7 @@ The Unix column is the POSIX ERRORS list, filtered to the codes adopters branch 
 | option get/set | `ENOPROTOOPT`, `EINVAL`, `EDOM` (timeouts), `EISCONN`, `ENOBUFS` | `WSAENOPROTOOPT`, `WSAEINVAL`, `WSAEFAULT` (optlen too small), `WSAENOTCONN`, `WSAENETRESET` |
 | `setNonBlocking` | `EBADF` (`fcntl` F_GETFL/F_SETFL: POSIX lists EINTR only for F_SETLKW/F_OFD_SETLKW) | `WSAEINVAL` (`setNonBlocking(false)` while `WSAEventSelect`/`WSAAsyncSelect` is active), `WSAENOTSOCK`, `WSAEFAULT` |
 | `isNonBlocking` | `EBADF` (`fcntl` F_GETFL) | n/a (Unix only) |
-| `readableByteCount`, `isAtOutOfBandMark` (Proposed) | n/a (Windows only) | `WSANOTINITIALISED`, `WSAENETDOWN`, `WSAEINPROGRESS`, `WSAENOTSOCK`, `WSAEFAULT` (the `ioctlsocket` sdk-api page) |
+| `readableByteCount`, `isAtOutOfBandMark` (Proposed) | n/a (Windows only) | `WSAENETDOWN`, `WSAEINPROGRESS`, `WSAENOTSOCK`, `WSAEFAULT` (the `ioctlsocket` sdk-api page) |
 
 Can each operation fail with EINTR?
 
