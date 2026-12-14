@@ -405,9 +405,10 @@ public struct SocketAddress: Sendable, Hashable, CustomStringConvertible {
   ///
   /// An IPv4 or IPv6 address prints with its port, as `192.0.2.1:80` or
   /// `[2001:db8::1]:443`, and a Unix-domain address as its path, or
-  /// `(unnamed)`. An empty address prints as `(empty)`, and any other address
-  /// as its family number and length, as `SocketAddress(family: 18, length: 20)`.
-  /// It never performs I/O, such as a name lookup.
+  /// `(unnamed)`, or a Linux abstract name as `@name`. An empty address prints
+  /// as `(empty)`, and any other address as its family number and length, as
+  /// `SocketAddress(family: 18, length: 20)`. It never performs I/O, such as a
+  /// name lookup.
   public var description: String { get }
 }
 ```
@@ -778,23 +779,39 @@ On Unix, the path's bytes are copied unchanged. On Windows, `sun_path` holds UTF
 
 ```swift
 extension SocketAddress {
-  /// Sets the length to `sizeof(sockaddr_in)` and, on Darwin and the BSDs, `sa_len`.
+  /// Creates an address that holds an IPv4 socket address.
+  ///
+  /// Sets the length to the size of `sockaddr_in`, and `sa_len` on Darwin and
+  /// the BSDs.
   public init(ipv4: IPv4)
 
-  /// `nil` unless the family is `.ipv4` and the length is at least `sizeof(sockaddr_in)`.
+  /// The address as an IPv4 socket address, or `nil` if it isn't one.
+  ///
+  /// It's `nil` unless the family is `.ipv4` and the length is at least the
+  /// size of `sockaddr_in`.
   public var ipv4: IPv4? { get }
 
-  /// Sets the length to `sizeof(sockaddr_in6)` and, on Darwin and the BSDs, `sa_len`.
+  /// Creates an address that holds an IPv6 socket address.
+  ///
+  /// Sets the length to the size of `sockaddr_in6`, and `sa_len` on Darwin and
+  /// the BSDs.
   public init(ipv6: IPv6)
 
-  /// `nil` unless the family is `.ipv6` and the length is at least `sizeof(sockaddr_in6)`.
+  /// The address as an IPv6 socket address, or `nil` if it isn't one.
+  ///
+  /// It's `nil` unless the family is `.ipv6` and the length is at least the
+  /// size of `sockaddr_in6`.
   public var ipv6: IPv6? { get }
 
-  /// Length `offsetof(sun_path) + pathBytes + 1` for a path,
-  /// `offsetof(sun_path)` for an unnamed address.
+  /// Creates an address that holds a Unix-domain socket address.
+  ///
+  /// The length covers the fields before `sun_path`, then the path and its
+  /// NUL; for an unnamed address, only the fields before `sun_path`.
   public init(unix: Unix)
 
-  /// `nil` unless the family is `.unix`; `nil` for Linux abstract names.
+  /// The address as a Unix-domain socket address, or `nil` if it isn't one.
+  ///
+  /// It's `nil` unless the family is `.unix`, and `nil` for a Linux abstract name.
   public var unix: Unix? { get }
 }
 ```
@@ -1449,6 +1466,5 @@ Platform facts the types rest on:
 | `socklen_t` | `__uint32_t` | `unsigned int` | `unsigned` | `int32_t` on 32-bit, `uint32_t` on LP64 | `__uint32_t` | `__uint32_t` | `int` |
 | `sizeof(sockaddr_storage)` | 128 | 128 | 128 | 128 | 128 | **256** | 128 |
 | `sun_path` capacity | 104 | 108 | 108 | 108 | 104 | 104 | 108 |
-| `sin6_flowinfo` byte order | network | network | network | network | network | network | network |
 | `IF_NAMESIZE` | 16 | 16 | 16 | 16 | 16 | 16 | 256 (`NDIS_IF_MAX_STRING_SIZE`) |
 | `INET_ADDRSTRLEN` / `INET6_ADDRSTRLEN` | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | 16 / 46 | **22 / 65** |
