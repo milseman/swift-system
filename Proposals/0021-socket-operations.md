@@ -184,9 +184,9 @@ extension SocketDescriptor {
     options: OpenOptions = []
   ) throws(SocketError) -> SocketDescriptor
 
-  /// Closes the socket; never retried after `EINTR`.
+  /// Closes the socket.
   ///
-  /// On Windows, a non-blocking socket with a nonzero linger time can throw `.wouldBlock`; the socket is then still
+  /// It's never retried after `EINTR`. On Windows, a non-blocking socket with a nonzero linger time can throw `.wouldBlock`; the socket is then still
   /// open, and `close()` must be called again.
   ///
   /// The corresponding C function is `close` (Windows: `closesocket`).
@@ -198,7 +198,9 @@ extension SocketDescriptor {
   public func shutdown(_ how: ShutdownKind) throws(SocketError)
 
   #if !os(Windows)
-  /// Creates a pair of connected sockets; the ends are interchangeable.
+  /// Creates a pair of connected sockets.
+  ///
+  /// The two ends are interchangeable.
   ///
   /// The corresponding C function is `socketpair`.
   public static func pair(
@@ -225,12 +227,16 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError)
 
-  /// Marks the socket as accepting connections; `backlog` is clamped to `CInt`.
+  /// Marks the socket as accepting connections.
+  ///
+  /// `backlog` is clamped to `CInt`, and every platform caps it at its own maximum.
   ///
   /// The corresponding C function is `listen`.
   public func listen(backlog: Int) throws(SocketError)
 
-  /// Connects the socket to an address; not retried after `EINTR`.
+  /// Connects the socket to an address.
+  ///
+  /// It's never retried after `EINTR`.
   ///
   /// The corresponding C function is `connect`.
   public func connect(to address: SocketAddress) throws(SocketError)
@@ -273,7 +279,7 @@ extension SocketDescriptor {
 
 `connect` has no `retryOnInterrupt`. An interrupted connect keeps going asynchronously, and a second `connect` gets a different result on each platform (see the table below).
 
-An interrupted or non-blocking connect finishes when the socket becomes writable; on Windows, a failure shows in the exception set instead. [SYS-0023](0023-socket-options.md)'s `pendingError()` then reports the result.
+An interrupted or non-blocking connect finishes when the socket becomes writable. On Windows, `select` reports a failed connect in its exception set, `exceptfds`, rather than as writable. [SYS-0023](0023-socket-options.md)'s `pendingError()` then reports the result.
 
 `accept(options:)` exists only where the OS has `accept4`; it isn't emulated (see **Alternatives considered**).
 
@@ -545,7 +551,7 @@ extension SocketDescriptor {
 }
 ```
 
-The fused forms use `SOCK_NONBLOCK` where it exists, and otherwise call `fcntl` or `ioctlsocket` right after creating the socket, so they're two steps on Darwin and Windows. If that second step fails, they close the new socket and throw, as swift-nio does. The fused `accept` always sets the mode, because plain `accept` inherits the listener's mode on Darwin, FreeBSD, OpenBSD and Windows, but not on Linux or Android. `nonBlocking:` has no default, so these forms never compete with the plain overloads.
+The `nonBlocking:` forms use `SOCK_NONBLOCK` where it exists, and otherwise call `fcntl` or `ioctlsocket` right after creating the socket, so they're two steps on Darwin and Windows. If that second step fails, they close the new socket and throw, as swift-nio does. `accept(nonBlocking:)` always sets the mode, because plain `accept` inherits the listener's mode on Darwin, FreeBSD, OpenBSD and Windows, but not on Linux or Android. `nonBlocking:` has no default, so these forms never compete with the plain overloads.
 
 ### Windows `ioctlsocket` queries
 
@@ -610,11 +616,11 @@ A second `connect` on the same socket:
 | Darwin | `EISCONN` | `EALREADY` | `EISCONN` |
 | FreeBSD | `EALREADY` | `EALREADY` | `EISCONN` |
 | OpenBSD | `EALREADY` | `EALREADY` | `EISCONN` |
-| Windows | n/a | `WSAEALREADY` (docs: treat `WSAEINVAL` and `WSAEWOULDBLOCK` the same way) | `WSAEISCONN` |
+| Windows | n/a | `WSAEALREADY` (Microsoft's `connect` page says to handle `WSAEINVAL` and `WSAEWOULDBLOCK` the same way) | `WSAEISCONN` |
 
 ### Errors
 
-The table lists the codes callers commonly branch on, per operation. The same name doesn't always mean the same behavior: a non-blocking `connect` and a broken connection differ on Windows (see **Windows**).
+The table lists the codes callers commonly branch on, per operation. The same situation can throw different errors on Windows: a non-blocking `connect` that's still in progress throws `.wouldBlock` there, not `.nowInProgress`, and a send on a broken connection throws `.connectionReset`, `.connectionAbort`, `.networkReset` or `.socketShutdown`, not `.brokenPipe` (see **Windows**).
 
 | Operation | Unix (commonly returned) | Windows (commonly returned) |
 |---|---|---|
@@ -752,7 +758,7 @@ We considered overloads for each concrete C address type (`sockaddr_in`, `sockad
 
 ### Failing to set the mode
 
-We considered fused `nonBlocking:` forms that leave the new socket open when setting the mode fails. Every caller would then write its own cleanup, as swift-nio [does](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L193-L200).
+We considered `nonBlocking:` forms that leave the new socket open when setting the mode fails. Every caller would then write its own cleanup, as swift-nio [does](https://github.com/apple/swift-nio/blob/b440f7bae8894b5ec42e0f1842fcd77483ab3984/Sources/NIOPosix/BaseSocket.swift#L193-L200).
 
 ### `listen` backlog
 

@@ -425,29 +425,30 @@ extension SocketDescriptor {
     /// The type number within the level (`cmsg_type`).
     public let rawValue: CInt
 
+    /// Creates a message type from a protocol level and a raw C type number.
     public init(level: OptionLevel, rawValue: CInt)
 
     #if !os(Windows)
-    /// Passed file descriptors.
+    /// A message that passes file descriptors to the receiving process.
     ///
     /// The corresponding C constant is `SCM_RIGHTS`.
     public static var rights: AncillaryMessageType { get }
 
-    /// A receive timestamp, as a `timeval`.
+    /// A message that carries a packet's receive time, as a `timeval`.
     ///
     /// The corresponding C constant is `SCM_TIMESTAMP`.
     public static var timestamp: AncillaryMessageType { get }
     #endif
 
     #if os(Linux) || os(Android)
-    /// A receive timestamp, as a `timespec`.
+    /// A message that carries a packet's receive time, as a `timespec`.
     ///
     /// The corresponding C constant is `SCM_TIMESTAMPNS`.
     public static var timestampNanoseconds: AncillaryMessageType { get }
     #endif
 
     #if SYSTEM_PACKAGE_DARWIN || os(Linux) || os(Android) || os(Windows)
-    /// IPv4 packet information (`in_pktinfo`).
+    /// A message that carries IPv4 packet information, as an `in_pktinfo`.
     ///
     /// The corresponding C constant is `IP_RECVPKTINFO` on Darwin, or
     /// `IP_PKTINFO` on Linux, Android and Windows.
@@ -455,14 +456,14 @@ extension SocketDescriptor {
     #endif
 
     #if SYSTEM_PACKAGE_DARWIN || os(Linux) || os(Android) || os(FreeBSD)
-    /// The IPv4 type-of-service byte to send.
+    /// A message that sets the type-of-service byte of an IPv4 packet being sent.
     ///
     /// The corresponding C constant is `IP_TOS`.
     public static var ipv4TypeOfService: AncillaryMessageType { get }
     #endif
 
     #if SYSTEM_PACKAGE_DARWIN || os(Linux) || os(Android) || os(FreeBSD) || os(Windows)
-    /// The received IPv4 type-of-service byte.
+    /// A message that carries the type-of-service byte of a received IPv4 packet.
     ///
     /// The corresponding C constant is `IP_RECVTOS` on Darwin and FreeBSD,
     /// or `IP_TOS` on Linux, Android and Windows.
@@ -470,55 +471,60 @@ extension SocketDescriptor {
     #endif
 
     #if SYSTEM_PACKAGE_DARWIN || os(FreeBSD) || os(OpenBSD)
-    /// The received IPv4 destination address (`in_addr`).
+    /// A message that carries the destination address of a received IPv4 packet,
+    /// as an `in_addr`.
     ///
     /// The corresponding C constant is `IP_RECVDSTADDR`.
     public static var ipv4ReceivedDestinationAddress: AncillaryMessageType { get }
 
-    /// The interface an IPv4 packet arrived on (`sockaddr_dl`).
+    /// A message that carries the interface a received IPv4 packet arrived on,
+    /// as a `sockaddr_dl`.
     ///
     /// The corresponding C constant is `IP_RECVIF`.
     public static var ipv4ReceivedInterface: AncillaryMessageType { get }
     #endif
 
     #if os(FreeBSD) || os(OpenBSD)
-    /// The IPv4 source address to send from (`in_addr`).
+    /// A message that sets the source address of an IPv4 packet being sent, as
+    /// an `in_addr`.
     ///
     /// The corresponding C constant is `IP_SENDSRCADDR`.
     public static var ipv4SourceAddress: AncillaryMessageType { get }
     #endif
 
     #if os(Windows)
-    /// The received IPv4 ECN codepoint.
+    /// A message that carries the ECN codepoint of an IPv4 packet, received or
+    /// to send.
     ///
     /// The corresponding C constant is `IP_ECN`.
     public static var ipv4ExplicitCongestionNotification: AncillaryMessageType { get }
 
-    /// The received IPv6 ECN codepoint.
+    /// A message that carries the ECN codepoint of an IPv6 packet, received or
+    /// to send.
     ///
     /// The corresponding C constant is `IPV6_ECN`.
     public static var ipv6ExplicitCongestionNotification: AncillaryMessageType { get }
     #endif
 
-    /// IPv6 packet information (`in6_pktinfo`).
+    /// A message that carries IPv6 packet information, as an `in6_pktinfo`.
     ///
     /// The corresponding C constant is `IPV6_PKTINFO` (Darwin: `IPV6_3542PKTINFO`).
     public static var ipv6PacketInfo: AncillaryMessageType { get }
 
-    /// The IPv6 traffic class.
+    /// A message that carries the traffic class of an IPv6 packet.
     ///
     /// The corresponding C constant is `IPV6_TCLASS`.
     public static var ipv6TrafficClass: AncillaryMessageType { get }
 
     #if os(Linux) || os(Android)
-    /// The UDP segment size to send with segmentation offload.
+    /// A message that sets the segment size for UDP segmentation offload on send.
     ///
     /// The corresponding C constant is `UDP_SEGMENT`.
     public static var udpSegmentSize: AncillaryMessageType { get }
     #endif
 
     #if os(Linux) || os(Android) || os(Windows)
-    /// The segment size of a coalesced UDP receive.
+    /// A message that carries the segment size of a coalesced UDP receive.
     ///
     /// The corresponding C constant is `UDP_GRO`, or `UDP_COALESCED_INFO`
     /// on Windows.
@@ -543,7 +549,7 @@ extension SocketDescriptor {
     /// Creates an empty buffer with at least the given capacity in bytes.
     public init(minimumCapacity: Int)
 
-    /// The capacity in bytes.
+    /// The buffer's capacity, in bytes.
     public var capacity: Int { get }
 
     /// The encoded byte count (what `msg_controllen` will be).
@@ -594,8 +600,9 @@ extension SocketDescriptor {
       _ body: (UnsafeRawBufferPointer) throws(E) -> R
     ) throws(E) -> R
 
-    /// Replaces the contents: `body` gets the whole aligned capacity and sets
-    /// the byte count it filled.
+    /// Replaces the buffer's contents with bytes `body` writes.
+    ///
+    /// `body` receives the whole aligned capacity, and sets the byte count it filled.
     @unsafe
     public mutating func withUnsafeUninitializedCapacity<R, E: Error>(
       _ body: (UnsafeMutableRawBufferPointer, inout Int) throws(E) -> R
@@ -614,12 +621,15 @@ extension SocketDescriptor {
       /// The message's level and type.
       public var type: AncillaryMessageType { get }
 
-      /// The payload, clamped to the bytes present.
+      /// The message's payload.
+      ///
+      /// It's clamped to the bytes present in the buffer.
       public var bytes: RawSpan { get }
 
-      /// Whether `cmsg_len` claimed more bytes than the buffer holds; set only
-      /// on Darwin and OpenBSD. Test `.controlTruncated` for truncation on
-      /// every platform.
+      /// Whether `cmsg_len` claimed more bytes than the buffer holds.
+      ///
+      /// Only Darwin and OpenBSD set it. Test `.controlTruncated` for truncation
+      /// on every platform.
       public var isTruncated: Bool { get }
 
       /// Calls `body` with the payload.
@@ -628,8 +638,10 @@ extension SocketDescriptor {
         _ body: (UnsafeRawBufferPointer) throws(E) -> R
       ) throws(E) -> R
 
-      /// Loads the payload as `T`, or `nil` unless the payload is exactly
-      /// `MemoryLayout<T>.size` bytes. The load is unaligned.
+      /// Loads the payload as `T`.
+      ///
+      /// Returns `nil` unless the payload is exactly `MemoryLayout<T>.size`
+      /// bytes. The load is unaligned.
       @unsafe
       public func unsafeValue<T: BitwiseCopyable>(as: T.Type) -> T?
     }
@@ -647,10 +659,11 @@ extension SocketDescriptor {
   /// such as a header-level receive, a batch receive or an `IORing` completion.
   @unsafe
   public struct UnsafeAncillaryMessages: Collection {
-    /// Views a control buffer and its filled length.
+    /// Creates a view of the messages in `bytes`, the filled part of a control
+    /// buffer.
     public init(_ bytes: UnsafeRawBufferPointer)
 
-    /// Views a message header's control buffer.
+    /// Creates a view of the messages in a message header's control buffer.
     public init(_ header: UnsafePointer<CInterop.MsgHdr>)
 
     /// A position in the view.
@@ -667,14 +680,19 @@ extension SocketDescriptor {
       /// The message's level and type.
       public var type: AncillaryMessageType { get }
 
-      /// The payload, clamped to the bytes present.
+      /// The message's payload.
+      ///
+      /// It's clamped to the bytes present in the view.
       public var bytes: UnsafeRawBufferPointer { get }
 
-      /// Whether `cmsg_len` claimed more bytes than the view holds; set only
-      /// on Darwin and OpenBSD.
+      /// Whether `cmsg_len` claimed more bytes than the view holds.
+      ///
+      /// Only Darwin and OpenBSD set it.
       public var isTruncated: Bool { get }
 
-      /// Loads the payload as `T`, or `nil` unless the sizes match exactly.
+      /// Loads the payload as `T`.
+      ///
+      /// Returns `nil` unless the payload is exactly `MemoryLayout<T>.size` bytes.
       @unsafe
       public func unsafeValue<T: BitwiseCopyable>(as: T.Type) -> T?
     }
@@ -684,7 +702,9 @@ extension SocketDescriptor {
   /// the encoding counterpart of `UnsafeAncillaryMessages`.
   @unsafe
   public struct UnsafeMutableAncillaryMessages {
-    /// Writes into `bytes`, which must be aligned for `cmsghdr`; otherwise this traps.
+    /// Creates a writer of messages into `bytes`.
+    ///
+    /// `bytes` must be aligned for `cmsghdr`, or this traps.
     public init(_ bytes: UnsafeMutableRawBufferPointer)
 
     /// The bytes encoded so far (what `msg_controllen` will be).
@@ -693,7 +713,9 @@ extension SocketDescriptor {
     /// The encoded prefix, for a message header's control buffer.
     public var encodedBytes: UnsafeMutableRawBufferPointer { get }
 
-    /// Appends a message with the given payload; traps if it doesn't fit.
+    /// Appends a message with the given payload.
+    ///
+    /// The message must fit in the remaining bytes, or this traps.
     public mutating func appendMessage(_ type: AncillaryMessageType, bytes: RawSpan)
   }
 }
@@ -724,37 +746,52 @@ extension SocketDescriptor.AncillaryMessageBuffer {
 }
 
 extension SocketDescriptor.AncillaryMessageBuffer.Message {
-  /// The passed descriptors, including a truncated message's complete entries;
-  /// `nil` after a peek on Darwin or FreeBSD. Only on the owning buffer.
+  /// The descriptors this rights message passes.
+  ///
+  /// It includes a truncated message's complete entries. It's `nil` after a
+  /// peek on Darwin or FreeBSD, and exists only on the owning buffer.
   public var descriptors: [FileDescriptor]? { get }
 }
 #endif
 
 extension SocketDescriptor {
-  /// IPv4 packet information.
+  /// IPv4 packet information: a packet's addresses and interface.
   public struct IPv4PacketInfo: Hashable, Sendable {
-    /// The packet's destination address (`ipi_addr`).
+    /// The packet's destination address.
+    ///
+    /// The corresponding C field is `ipi_addr`.
     public var destination: SocketAddress.IPv4.Address
 
-    /// The local address (`ipi_spec_dst`); `nil` on Windows.
+    /// The packet's local address; `nil` on Windows.
+    ///
+    /// The corresponding C field is `ipi_spec_dst`.
     public var localAddress: SocketAddress.IPv4.Address?
 
-    /// The interface (`ipi_ifindex`).
+    /// The interface the packet arrived on, or to send it on.
+    ///
+    /// The corresponding C field is `ipi_ifindex`.
     public var interfaceIndex: NetworkInterface
 
+    /// Creates packet information from its parts.
     public init(destination: SocketAddress.IPv4.Address,
                 localAddress: SocketAddress.IPv4.Address? = nil,
                 interfaceIndex: NetworkInterface)
   }
 
-  /// IPv6 packet information (`in6_pktinfo`).
+  /// IPv6 packet information: a packet's address and interface.
   public struct IPv6PacketInfo: Hashable, Sendable {
-    /// The destination when received, the source when sent (`ipi6_addr`).
+    /// The packet's destination address when received, or its source address
+    /// when sent.
+    ///
+    /// The corresponding C field is `ipi6_addr`.
     public var address: SocketAddress.IPv6.Address
 
-    /// The interface (`ipi6_ifindex`).
+    /// The interface the packet arrived on, or to send it on.
+    ///
+    /// The corresponding C field is `ipi6_ifindex`.
     public var interfaceIndex: NetworkInterface
 
+    /// Creates packet information from its parts.
     public init(address: SocketAddress.IPv6.Address, interfaceIndex: NetworkInterface)
   }
 
@@ -762,7 +799,10 @@ extension SocketDescriptor {
   /// TOS byte or traffic class.
   @frozen
   public struct ExplicitCongestionNotification: RawRepresentable, Sendable, Hashable, Codable, CustomStringConvertible {
+    /// The codepoint's raw value.
     public let rawValue: CInt
+
+    /// Creates a codepoint from its raw value.
     public init(rawValue: CInt)
 
     /// Not ECN-capable transport, Not-ECT (0b00).
@@ -793,7 +833,9 @@ extension SocketDescriptor.AncillaryMessageBuffer.Message {
   /// The received IPv4 destination address in this message.
   public var ipv4ReceivedDestinationAddress: SocketAddress.IPv4.Address? { get }
 
-  /// The interface index in this message (`sockaddr_dl.sdl_index`).
+  /// The interface index in this received-interface message.
+  ///
+  /// The corresponding C field is `sockaddr_dl`'s `sdl_index`.
   public var ipv4ReceivedInterfaceIndex: NetworkInterface? { get }
 
   /// The IPv6 packet information in this message.
@@ -854,7 +896,8 @@ extension SocketDescriptor.AncillaryMessageBuffer {
   #endif
 
   /// Appends an ECN codepoint for the given domain, with DSCP 0.
-  /// Precondition: `domain` is `.ipv4` or `.ipv6`; on OpenBSD, `.ipv6` only.
+  ///
+  /// `domain` must be `.ipv4` or `.ipv6` (on OpenBSD, `.ipv6`), or this traps.
   public mutating func appendExplicitCongestionNotification(
     _ ecn: SocketDescriptor.ExplicitCongestionNotification,
     for domain: SocketDescriptor.Domain
@@ -878,8 +921,9 @@ Message types and appends exist only where the platform has the message, except 
 ```swift
 #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)
 extension SocketDescriptor {
-  /// Sends several messages in one call. Returns the number sent; each
-  /// message's `msg_len` is set.
+  /// Sends several messages in one call.
+  ///
+  /// Returns the number of messages sent, and sets each sent message's `length`.
   ///
   /// On Unix, passes `MSG_NOSIGNAL`, so a send that would raise `SIGPIPE`
   /// throws `Errno.brokenPipe` instead.
@@ -892,8 +936,10 @@ extension SocketDescriptor {
     retryOnInterrupt: Bool = true
   ) throws(SocketError) -> Int
 
-  /// Receives several messages in one call. Returns the number received;
-  /// each message's `msg_len` is set.
+  /// Receives several messages in one call.
+  ///
+  /// Returns the number of messages received, and sets each received message's
+  /// `length`.
   ///
   /// The corresponding C function is `recvmmsg`.
   @unsafe
@@ -930,15 +976,22 @@ extension CInterop {
 }
 
 extension CInterop.CMsgHdr {
-  /// `cmsg_len`, normalized to `Int`.
+  /// The message's length, header included, in bytes.
+  ///
+  /// The corresponding C field is `cmsg_len`.
   public var length: Int { get set }
 
-  /// `cmsg_level` and `cmsg_type`.
+  /// The message's level and type.
+  ///
+  /// The corresponding C fields are `cmsg_level` and `cmsg_type`.
   public var type: SocketDescriptor.AncillaryMessageType { get set }
 }
 
 extension CInterop.MsgHdr {
-  /// A header with every field set; everything else, including padding, zero.
+  /// Creates a message header from its fields.
+  ///
+  /// Every field is set from the arguments; everything else, including
+  /// padding, is zero.
   @unsafe
   public init(
     name: UnsafeMutableRawPointer?,
@@ -949,45 +1002,69 @@ extension CInterop.MsgHdr {
     flags: SocketDescriptor.MessageFlags = []
   )
 
-  /// `msg_name` (Windows: `name`).
+  /// The address to send to, or the buffer for the sender's address.
+  ///
+  /// The corresponding C field is `msg_name` (Windows: `name`).
   @unsafe public var name: UnsafeMutableRawPointer? { get set }
 
-  /// `msg_namelen` (Windows: `namelen`).
+  /// The length of `name`, in bytes.
+  ///
+  /// The corresponding C field is `msg_namelen` (Windows: `namelen`).
   public var nameLength: CInterop.SocketLength { get set }
 
-  /// `msg_iov` (Windows: `lpBuffers`).
+  /// The buffers to send from or receive into.
+  ///
+  /// The corresponding C field is `msg_iov` (Windows: `lpBuffers`).
   @unsafe public var buffers: UnsafeMutablePointer<CInterop.IOVec>? { get set }
 
-  /// `msg_iovlen` (Windows: `dwBufferCount`).
+  /// The number of buffers.
+  ///
+  /// The corresponding C field is `msg_iovlen` (Windows: `dwBufferCount`).
   public var bufferCount: Int { get set }
 
-  /// `msg_control` and `msg_controllen` (Windows: `Control`).
+  /// The control buffer for ancillary messages.
+  ///
+  /// The corresponding C fields are `msg_control` and `msg_controllen`
+  /// (Windows: `Control`).
   @unsafe public var ancillary: UnsafeMutableRawBufferPointer? { get set }
 
-  /// `msg_flags` (Windows: `dwFlags`).
+  /// The message's flags.
+  ///
+  /// The corresponding C field is `msg_flags` (Windows: `dwFlags`).
   public var flags: SocketDescriptor.MessageFlags { get set }
 
-  /// `msg_controllen` (Windows: `Control.len`).
+  /// The length of the ancillary data, in bytes.
+  ///
+  /// The corresponding C field is `msg_controllen` (Windows: `Control.len`).
   public var ancillaryByteCount: Int { get set }
 }
 
 extension CInterop.IOVec {
-  /// An `iovec` (Windows: `WSABUF`) over `buffer`; on Windows, traps if its count doesn't fit `UInt32`.
+  /// Creates an `iovec` (Windows: `WSABUF`) over `buffer`.
+  ///
+  /// On Windows, `buffer`'s count must fit `UInt32`, or this traps.
   @unsafe public init(_ buffer: UnsafeMutableRawBufferPointer)
 
-  /// `iov_base` and `iov_len` (Windows: `buf` and `len`).
+  /// The buffer.
+  ///
+  /// The corresponding C fields are `iov_base` and `iov_len` (Windows: `buf`
+  /// and `len`).
   @unsafe public var buffer: UnsafeMutableRawBufferPointer { get set }
 }
 
 #if os(Linux) || os(Android) || os(FreeBSD) || os(OpenBSD)
 extension CInterop.MMsgHdr {
-  /// A batch entry for `header`, with length 0.
+  /// Creates a batch entry for a message header, with length 0.
   public init(header: CInterop.MsgHdr)
 
-  /// `msg_hdr`.
+  /// The message header.
+  ///
+  /// The corresponding C field is `msg_hdr`.
   public var header: CInterop.MsgHdr { get set }
 
-  /// `msg_len`.
+  /// The number of bytes sent or received for this message, set by the batch call.
+  ///
+  /// The corresponding C field is `msg_len`.
   public var length: Int { get set }
 }
 #endif

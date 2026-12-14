@@ -135,7 +135,7 @@ extension SocketDescriptor {
   /// The corresponding C function is `getsockopt`.
   public func socketOption(_ name: SocketOption, as: Bool.Type) throws(SocketError) -> Bool
 
-  /// Reads an integer-valued option, decoding the length the system reports.
+  /// Reads an integer-valued option, decoding the length `getsockopt` reports.
   ///
   /// Traps if the value doesn't fit `T`.
   ///
@@ -147,7 +147,7 @@ extension SocketDescriptor {
   /// The corresponding C function is `setsockopt`.
   public func setSocketOption(_ name: SocketOption, bytes: RawSpan) throws(SocketError)
 
-  /// Reads an option's bytes; `buffer` advances by the length the system reports.
+  /// Reads an option's bytes; `buffer` advances by the length `getsockopt` reports.
   ///
   /// The corresponding C function is `getsockopt`.
   public func socketOption(_ name: SocketOption, into buffer: inout OutputRawSpan) throws(SocketError)
@@ -157,7 +157,7 @@ extension SocketDescriptor {
   /// The corresponding C function is `setsockopt`.
   @unsafe public func setSocketOption(_ name: SocketOption, bytes: UnsafeRawBufferPointer) throws(SocketError)
 
-  /// Reads an option's bytes into `buffer`; returns the length the system reports.
+  /// Reads an option's bytes into `buffer`; returns the length `getsockopt` reports.
   ///
   /// The corresponding C function is `getsockopt`.
   @unsafe public func socketOption(_ name: SocketOption, into buffer: UnsafeMutableRawBufferPointer) throws(SocketError) -> Int
@@ -304,7 +304,7 @@ extension SocketDescriptor {
 }
 ```
 
-System keeps an internal table of each option's C type and width on each platform, and the `Bool` and integer forms convert to that width. Passing a number for an option the table knows isn't an integer traps, in all builds, and so does a value that doesn't fit the option. A name made with `init(rawValue:)` isn't in the table, so its value is sent as a C `int`. Getters decode the length the system reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
+System keeps an internal table of each option's C type and width on each platform, and the `Bool` and integer forms convert to that width. Passing a number for an option the table knows isn't an integer traps, in all builds, and so does a value that doesn't fit the option. A name made with `init(rawValue:)` isn't in the table, so its value is sent as a C `int`. Getters decode the length `getsockopt` reports. The bytes forms pass bytes unchanged, and the pointer overloads follow [SYS-0021](0021-socket-operations.md)'s unsafe buffer overloads.
 
 The conversion matters because the platforms handle a wrong width differently. Linux, Darwin and FreeBSD accept an 8-byte value for an `int` option and read its first 4 bytes, which is the wrong value on a big-endian machine. OpenBSD rejects it at the `IPPROTO_IP` and `IPPROTO_IPV6` levels, and takes exactly 1 byte for multicast TTL and loop. Windows documents an error only for a length that's too small.
 
@@ -319,7 +319,7 @@ extension SocketDescriptor {
   /// The corresponding C function is `setsockopt`.
   public func setOption(level: OptionLevel, name: CInt, bytes: RawSpan) throws(SocketError)
 
-  /// Reads an option at any level; `buffer` advances by the length the system reports.
+  /// Reads an option at any level; `buffer` advances by the length `getsockopt` reports.
   ///
   /// The corresponding C function is `getsockopt`.
   public func option(level: OptionLevel, name: CInt, into buffer: inout OutputRawSpan) throws(SocketError)
@@ -333,7 +333,7 @@ extension SocketDescriptor {
     bytes: UnsafeRawBufferPointer
   ) throws(SocketError)
 
-  /// Reads an option at any level into `buffer`; returns the length the system reports.
+  /// Reads an option at any level into `buffer`; returns the length `getsockopt` reports.
   ///
   /// The corresponding C function is `getsockopt`.
   @unsafe public func option(
@@ -527,8 +527,6 @@ extension SocketDescriptor {
 
 extension CInterop {
   /// The C `linger` structure; `LINGER` on Windows (`u_short` fields).
-  ///
-  /// No Swift-named members: `l_linger` counts ticks on Darwin.
   public typealias Linger = linger
 }
 ```
@@ -548,7 +546,7 @@ The kernels record different things about a Unix-domain peer. Linux, Android and
 ```swift
 #if os(Linux) || os(Android)
 extension SocketDescriptor {
-  /// Returns the credentials the system recorded for this socket's peer.
+  /// Returns the credentials the kernel recorded for this socket's peer.
   ///
   /// A socket with no recorded credentials reports a user and group of -1, a peer whose process the caller's pid
   /// namespace can't see reports a process ID of 0, and a listening socket reports its own credentials.
@@ -560,7 +558,7 @@ extension SocketDescriptor {
 
 #if os(OpenBSD)
 extension SocketDescriptor {
-  /// Returns the credentials the system recorded for this socket's peer.
+  /// Returns the credentials the kernel recorded for this socket's peer.
   ///
   /// The corresponding C constant is `SO_PEERCRED`.
   public func peerCredentials() throws(SocketError) -> PeerCredentials
@@ -596,7 +594,7 @@ extension SocketDescriptor {
 
 #if !os(Windows)
 extension SocketDescriptor {
-  /// The credentials the system recorded for a Unix-domain peer, as the platform's C struct.
+  /// The credentials the kernel recorded for a Unix-domain peer, as the platform's C struct.
   @frozen
   public struct PeerCredentials: RawRepresentable, Sendable {
     /// The raw C struct.
@@ -646,7 +644,7 @@ extension CInterop {
 #endif
 ```
 
-`PeerCredentials` follows released System's `Stat`: it wraps the platform's C struct, has Swift-named members for the fields every platform has (`userID`, `groupID`), and has `processID` and `groups` only where the struct has them. Members that would mean different things on different platforms get different names: Darwin's process ID is a call, not a `processID` member, because it isn't recorded at connect. System doesn't change what the system reports; a Linux socket with no recorded credentials reports -1, as in C. `UserID` and `GroupID` are released System's types from `Stat`, and `ProcessID` is System's process ID type, proposed in [SYS-0024](0024-process-id.md). `init(rawValue:)` lets tests build a value.
+`PeerCredentials` follows released System's `Stat`: it wraps the platform's C struct, has Swift-named members for the fields every platform has (`userID`, `groupID`), and has `processID` and `groups` only where the struct has them. Members that would mean different things on different platforms get different names: Darwin's process ID is a call, not a `processID` member, because it isn't recorded at connect. System doesn't change what the kernel reports; a Linux socket with no recorded credentials reports -1, as in C. `UserID` and `GroupID` are released System's types from `Stat`, and `ProcessID` is System's process ID type, proposed in [SYS-0024](0024-process-id.md). `init(rawValue:)` lets tests build a value.
 
 **Open question.** On Darwin and FreeBSD, `LOCAL_PEERCRED`'s level is 0, which is also `IPPROTO_IP`, and its name is 1, which is also `IP_OPTIONS`, so on an IPv4 socket the call succeeds with 0 bytes. A typed read can't build an `xucred` from that, so on those two platforms `peerCredentials()` returns an optional. The alternatives (throwing, trapping, zero-filling) are under **Alternatives considered**.
 
@@ -703,7 +701,7 @@ We'd especially like feedback on how System exposes peer credentials. The platfo
 - **One `peerCredentials()` that behaves the same everywhere**: System would check the socket's family, type and connection first, and throw `.notSupportedOnSocket` or `.socketNotConnected` itself. It would report errors the Linux kernel doesn't (Linux reports -1 for an unconnected socket, and a listener's own credentials), reject sockets the kernels accept (a datagram `socketpair` on Linux and OpenBSD), and cost up to three more system calls, and `processID` still couldn't mean one thing, since Darwin's is the peer socket's most recent user.
 - **One `PeerCredentials?`, `nil` for "no credentials"**: System would read Linux's -1 and Darwin's empty reply as `nil` and pass other errors through. Which sockets give `nil` and which throw would still differ by platform, and System would be reinterpreting Linux's answer.
 - **An optional `processID` on every platform**: one member would hide that Darwin's comes from a separate, live call that fails once the peer closes, while the others are recorded at connect.
-- **Throwing on a short Darwin or FreeBSD reply**: the system reported success, so any error would be one System chose.
+- **Throwing on a short Darwin or FreeBSD reply**: the kernel reported success, so System would be throwing an error the kernel never reported.
 - **Trapping on a short reply**: the same call on an IPv4 socket would crash only on Darwin and FreeBSD.
 - **Zero-filling a short reply**: a zeroed `xucred` reads as user 0, root.
 - **Only the bytes form, with `CInterop.PeerCredentials`**: every caller would decode the struct by hand, including Darwin's `cr_version` and `cr_ngroups` checks.
@@ -717,7 +715,7 @@ We also considered offering only the bytes forms. Every flag and count would the
 
 ### Trapping on misuse
 
-Passing a number for an option that isn't an integer, or a value too large for the option, traps. We considered throwing instead, but both are programming errors, as they are in `CInt(x)`, and `SocketError` carries only what the system reports. A check only in debug builds would let release builds send an `int` where the kernel expects a struct; Windows accepts an integer timeout, so such code would work there and fail elsewhere.
+Passing a number for an option that isn't an integer, or a value too large for the option, traps. We considered throwing instead, but both are programming errors, as they are in `CInt(x)`, and `SocketError` carries only what the C call reports. A check only in debug builds would let release builds send an `int` where the kernel expects a struct; Windows accepts an integer timeout, so such code would work there and fail elsewhere.
 
 The integer forms' other corner cases:
 
